@@ -61,6 +61,29 @@ role: `admin`, `organizer`, `scoring`, `registration`, `judge`, `participant`
 and `guest`. This behavior requires `KEVENOS_DEMO_ROLE_PASSWORDS=1`, which the
 Vercel entrypoint sets; normal deployments retain the stronger password rules.
 
+## Preview builds and registry capacity
+
+Every Preview build pushes a new image to the project's Vercel Container
+Registry, which refuses pushes once it holds its maximum number of images.
+When that happens, every Preview fails a few seconds in with
+`denied: repository has reached the maximum allowed number of images`, even
+though the image itself builds.
+
+To slow this down, `vercel.json` sets `ignoreCommand` to
+`tools/vercel-ignore-build.sh`. It skips a Preview only when no file that goes
+into the Vercel image (the `COPY` sources of `Dockerfile.vercel`, plus
+`Dockerfile.vercel`, `vercel.json`, `.dockerignore` and the script itself)
+changed since the branch's last successful deployment
+(`VERCEL_GIT_PREVIOUS_SHA`). Changes limited to tests, CI, the website, the
+changelog or root documentation are skipped. Production always builds, and so
+does any Preview the script cannot compare, such as a branch's first push.
+The branch's previous Preview stays live when a build is skipped.
+
+The registry has no automatic retention. When it fills anyway, delete old
+preview-only images from the registry, keeping the current production image,
+its rollback images and the latest Preview of each open branch, then redeploy
+the failed Previews. Deleting an image makes that old Preview unavailable.
+
 ## Verify
 
 1. Confirm the Vercel deployment was built from the expected `main` commit.

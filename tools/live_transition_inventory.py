@@ -31,7 +31,7 @@ def inspect_database(path: Path, *, authority: bool = False) -> dict:
         db.execute('BEGIN')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         schema = value(db, 'schema_version')
-        if schema != 14:
+        if schema != 15:
             raise ValueError('Review this inventory against the deployed schema before proceeding.')
         counted = ('roster', 'roster_members', 'team_assignments', 'sheets', 'participant_teams',
                    'judge_invites', 'registration_links', 'audit', 'visitor_activity',

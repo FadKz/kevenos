@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlparse
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import auth_store
 import event_config
 import participant_companion
 import event_profiles
@@ -70,6 +71,7 @@ def migrate(db):
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS judge_password_access ON access_credentials(dataset,station) WHERE role='judge' AND active=1")
     event_profiles.migrate(db)
     event_roles.migrate(db)
+    auth_store.migrate(db)
 
 
 def auth_db(s):

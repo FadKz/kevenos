@@ -9,11 +9,13 @@ their assigned credential.
 Scoring is plain arithmetic (ticks x 10 + AI tick x 2 + badge bonus). The OpenAI-compatible AI service only helps with words: feedback drafts, tidying notes and an end-of-event summary. If the model is down, everything
 still works and the feedback falls back to a template.
 """
-import argparse, csv, hashlib, hmac, html, io, json, math, os, re, secrets, socket, sqlite3, subprocess
+import argparse, csv, hashlib, hmac, html, io, json, math, os, re, secrets, socket, sqlite3
 import http.client
 import event_roles
 import database
 import event_access
+import public_origin
+import auth_store
 import event_mail
 import event_workspace
 import agent_api
@@ -34,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP_VERSION = "1.2.0"        # bump with every change to the app; list it in CHANGELOG.md
-SCHEMA_VERSION = 14          # bump when the database layout changes (open_db migrates)
+SCHEMA_VERSION = 15          # bump when the database layout changes (open_db migrates)
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 PUBLIC_ASSETS = frozenset((
@@ -286,10 +288,24 @@ def viewer_scope(headers, query):
 
 
 FAILS = {}
+SIGNIN_LIMIT, SIGNIN_WINDOW = 8, 60
 
 
 def throttled(ip, record=False):
-    """At most 8 wrong passwords or PINs per minute from one address."""
+    """At most 8 wrong passwords, PINs or sign-in links per minute from one address.
+
+    Counted in the shared auth database so every instance of a hosted
+    deployment enforces the same limit. Call outside an open transaction.
+    """
+    auth = event_access.auth_db(sys.modules[__name__])
+    if auth is None:
+        return _throttled_in_memory(ip, record)
+    with LOCK, auth:
+        return auth_store.rate_limited(sys.modules[__name__], auth, "signin-ip:" + str(ip), SIGNIN_LIMIT, SIGNIN_WINDOW, record)
+
+
+def _throttled_in_memory(ip, record=False):
+    """Fallback before the database opens; the same limit, per process."""
     now = time.time()
     if len(FAILS) > 4096:
         for address in list(FAILS):
@@ -301,7 +317,7 @@ def throttled(ip, record=False):
     if record:
         v.append(now)
     FAILS[ip] = v
-    return len(v) >= 8
+    return len(v) >= SIGNIN_LIMIT
 
 
 def credential_digest(value):
@@ -731,21 +747,6 @@ def ai_summary():
 
 
 # ───────────────────────── request handling ─────────────────────────
-def lan_info():
-    ip = ""
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); ip = s.getsockname()[0]; s.close()
-    except OSError:
-        pass
-    host = ""
-    try:
-        host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=2).stdout.strip()
-        host = host + ".local" if host else ""
-    except Exception:
-        pass
-    return ip, host
-
-
 def assignment(station, final=None, final_pair=None):
     c = clock_public(station)
     f = final_event.get(sys.modules[__name__]) if final is None else final
@@ -792,14 +793,13 @@ def judge_state(station, final_pair=None):
 
 
 def desk_state():
-    # Provider and LAN discovery must not add network waits to the event lock.
+    # Provider discovery must not add network waits to the event lock.
     ai = gateway_ready()
-    ip, host = ("", "") if hosted() else lan_info()
     with LOCK:
-        return _desk_state_snapshot(ai, ip, host)
+        return _desk_state_snapshot(ai)
 
 
-def _desk_state_snapshot(ai, ip, host):
+def _desk_state_snapshot(ai):
     event_config.config(sys.modules[__name__])
     f = final_event.get(sys.modules[__name__])
     is_final = final_event.engaged(f)
@@ -824,7 +824,7 @@ def _desk_state_snapshot(ai, ip, host):
     prelim = preliminary_review(preliminary_receipts())
     return {"preliminary": prelim, "now": time.time(), "clock": c, "mode": mode(), "stations": stations, "reveal": kv_get("reveal", "hidden"), "final": final_event.state(sys.modules[__name__],f),
             "configuration":configuration,"config":configuration,"rounds":CFG["rounds"],"judge_count":CFG["stations"],
-            "calib": kv_get("calib") or {"active": False}, "public": public_mode(), "view_key": named_view_key(), "anonymous_view_key": anonymous_view_key(), "program": program_now(), "room": current_room(f, kv_get("reveal", "hidden"))[0], "agenda": [{"time": a.get("time"), "title": a.get("title"), "scene": a.get("scene", "info")} for a in agenda()], "versions": version_info(), "model": GATEWAY_ROLE if gateway_enabled() else "", "ai_enabled": gateway_enabled(), "ai": ai, "ip": ip, "host": host,
+            "calib": kv_get("calib") or {"active": False}, "public": public_mode(), "view_key": named_view_key(), "anonymous_view_key": anonymous_view_key(), "program": program_now(), "room": current_room(f, kv_get("reveal", "hidden"))[0], "agenda": [{"time": a.get("time"), "title": a.get("title"), "scene": a.get("scene", "info")} for a in agenda()], "versions": version_info(), "model": GATEWAY_ROLE if gateway_enabled() else "", "ai_enabled": gateway_enabled(), "ai": ai,
             "port": CFG["port"], "rehearsal": CFG.get("rehearsal", False), "pairs": CFG["pairs"],
             "counts": {"round": done, "all": len(allsheets), "final": len(finalsheets), "calib": len(active_sheets("calib"))}}
 
@@ -1616,8 +1616,28 @@ class EventHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def redirect_legacy_host(self):
-        return False
+    def refuse_insecure_host(self):
+        """Refuse plain HTTP from other devices on a local kit; hosted traffic arrives through TLS.
+
+        Health probes carry no event data and orchestrators send them to a container address.
+        """
+        if urlparse(self.path).path in ("/healthz", "/api/health") and self.command in ("GET", "HEAD"):
+            return False
+        if public_origin.request_allowed(self.headers.get("Host", ""), hosted()):
+            return False
+        try:
+            address = public_origin.configured()
+        except ValueError:
+            address = ""
+        if address and self.command in ("GET", "HEAD"):
+            self.send_response(308)
+            self.send_header("Location", address + (self.path if self.path.startswith("/") else "/"))
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return True
+        self.send(421, {"code": "https_required", "error": public_origin.INSECURE_MESSAGE})
+        return True
 
     def version_string(self):
         # Name the product only: no release number to drift and no interpreter version to disclose.
@@ -1744,6 +1764,8 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        if self.refuse_insecure_host():
+            return
         path = urlparse(self.path).path
         if path.startswith('/static/') and path[8:] in PUBLIC_ASSETS:
             name = path[8:]
@@ -1804,8 +1826,6 @@ class Handler(BaseHTTPRequestHandler):
             raise
 
     def _guarded_GET(self):
-        if self.redirect_legacy_host():
-            return
         if agent_api.handle(sys.modules[__name__], self) or agent_api.proxy_mcp(sys.modules[__name__], self):
             return
         with WORKSPACE.read() if WORKSPACE else nullcontext():
@@ -1817,8 +1837,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch_GET(self):
         try:
-            if self.redirect_legacy_host():
-                return
             u = urlparse(self.path); path = u.path; q = parse_qs(u.query)
             if path == "/healthz":
                 return self.send(200, {"ok": True})
@@ -1898,10 +1916,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, public_state(names=viewer == "named", presenter=q.get("presenter") == ["1"]), "application/json", {"Access-Control-Allow-Origin": "*"})
                 if path == "/api/board":
                     return self.send(200, board_state(names=viewer == "named"))
-                ip, host = ("", "") if hosted() or not authed else lan_info()
                 ev = CONTENT["event"]
                 info = {"stations": CFG["stations"], "rehearsal": CFG.get("rehearsal", False), "event": ev["name"], "headline": ev.get("headline", ""), "date": ev.get("date", ""),
-                        "time": ev.get("time", ""), "venue": ev.get("venue", ""), "ip": ip, "host": host, "port": CFG["port"], "version": version_info(), "mode": mode(),
+                        "time": ev.get("time", ""), "venue": ev.get("venue", ""), "port": CFG["port"], "version": version_info(), "mode": mode(),
                         "ai": gateway_ready(), "ai_enabled": gateway_enabled(), "authed": authed}
                 if WORKSPACE:
                     info["workspace"] = {"mode": WORKSPACE.mode, "context": WORKSPACE.context}
@@ -1965,8 +1982,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/desk/links":
                 if hosted():
                     return self.send(200, {"hosted": True, "stations": CFG["stations"]})
-                ip, host = lan_info()
-                return self.send(200, {"hosted": False, "stations": CFG["stations"], "ip": ip, "host": host, "port": CFG["port"], "desk_pin": CFG["desk_pin"], "password": CFG["password"], "view_key": named_view_key()})
+                try:
+                    address = public_origin.configured()
+                except ValueError:
+                    address = ""
+                return self.send(200, {"hosted": False, "stations": CFG["stations"], "public_url": address, "port": CFG["port"], "desk_pin": CFG["desk_pin"], "password": CFG["password"], "view_key": named_view_key()})
             if path == "/api/desk/cards":
                 return self.send(200, cards_html(), "text/html")
             if path == "/api/desk/export.csv":
@@ -1991,6 +2011,8 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self):
+        if self.refuse_insecure_host():
+            return
         if self.startup_response():
             return
         try:
@@ -2005,8 +2027,6 @@ class Handler(BaseHTTPRequestHandler):
             raise
 
     def _guarded_POST(self):
-        if self.redirect_legacy_host():
-            return
         if agent_api.handle(sys.modules[__name__], self) or agent_api.proxy_mcp(sys.modules[__name__], self):
             return
         # Read the bounded body before holding the workspace guard: slow clients
@@ -2039,8 +2059,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch_POST(self, b):
         try:
-            if self.redirect_legacy_host():
-                return
             u = urlparse(self.path); path = u.path
             secure = "; Secure" if hosted() else ""
             if not event_access.same_origin(self):
@@ -2367,6 +2385,11 @@ def main():
         CFG["rehearsal"] = True
     if a.mode:
         CFG["mode"] = a.mode
+    try:
+        address = public_origin.startup_check(hosted())
+    except RuntimeError as error:
+        print("KevenOS cannot start: %s" % error, file=sys.stderr, flush=True)
+        raise SystemExit(2) from None
     startup_trace('configuration')
     srv = EventHTTPServer((a.host, CFG["port"]), Handler)
     srv.daemon_threads = True
@@ -2386,7 +2409,6 @@ def main():
     event_assistant.recover(sys.modules[__name__])
     event_push.start(sys.modules[__name__])
     startup_trace('services')
-    ip, host = ("", "") if hosted() else lan_info()
     if a.mode:
         kv_set("mode", a.mode)
     if os.environ.get("KEVENOS_AGENT_PRINCIPALS_FILE"):
@@ -2395,9 +2417,11 @@ def main():
     print("KevenOS Admin v%s%s" % (APP_VERSION, " (REHEARSAL)" if CFG.get("rehearsal") else ""))
     print("  Content   v%s (%s%s)" % (CONTENT.get("content_version", 1), CONTENT["_source"], ": " + content_path() if CONTENT["_source"] == "edited" else ""))
     if hosted():
-        print("  Address   %s" % os.environ.get("KEVENOS_PUBLIC_URL", "configured by deployment"))
+        print("  Address   %s" % address)
     else:
-        print("  Address   http://%s:%d" % (host or ip or "localhost", CFG["port"]))
+        print("  Address   %s" % (address or "http://localhost:%d (this computer only)" % CFG["port"]))
+        if not address:
+            print("  Other devices need HTTPS: set KEVENOS_PUBLIC_URL to the https:// address of a TLS proxy.")
         print("  Local access codes are in the configuration file.")
     print("  Mode      %s" % ("judges start and end their own sessions" if mode() == "self" else "one shared clock run by the desk"))
     print("  AI        %s" % ("OpenAI-compatible AI service (%s)" % GATEWAY_ROLE if gateway_enabled() else "Templates"))

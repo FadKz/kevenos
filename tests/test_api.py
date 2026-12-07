@@ -23,7 +23,7 @@ class Srv: pass
 
 def call(method, path, body=None, token=None, site=True, extra=None):
     raw = json.dumps(body).encode() if body is not None else b""
-    head = "%s %s HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\nContent-Type: application/json\r\n" % (method, path, len(raw))
+    head = "%s %s HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\nContent-Type: application/json\r\n" % (method, path, len(raw))
     if token: head += "X-Token: %s\r\n" % token
     if site: head += "X-Site: %s\r\n" % S.site_token()
     for k, v in (extra or {}).items(): head += "%s: %s\r\n" % (k, v)
@@ -77,7 +77,7 @@ def main():
     c, r = call("POST", "/api/site-login", {"password": "wrong"}, site=False); check("wrong site password refused", c == 403)
     import io as _io
     def raw_login(pw):
-        sock = Sock(("POST /api/site-login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(json.dumps({"password": pw}))).encode() + json.dumps({"password": pw}).encode())
+        sock = Sock(("POST /api/site-login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(json.dumps({"password": pw}))).encode() + json.dumps({"password": pw}).encode())
         class H(S.Handler):
             def setup(self): self.rfile = sock.rf; self.wfile = sock.wf
             def finish(self): pass

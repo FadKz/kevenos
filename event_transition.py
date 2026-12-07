@@ -29,11 +29,12 @@ TABLES = {'kv', 'roster', 'roster_members', 'team_assignments', 'sheets', 'audit
           'access_profiles', 'person_accounts', 'account_grants', 'participant_teams',
           'registration_links', 'notifications', 'notification_checks', 'agent_receipts',
           'agent_confirmations', 'agent_audit', 'assistant_threads', 'assistant_jobs',
-          'assistant_proposals', 'sqlite_sequence'}
+          'assistant_proposals', 'auth_rate_events', 'auth_challenges', 'account_identities',
+          'sqlite_sequence'}
 # Reads/audits/prepare envelopes must not invalidate the plan they just requested.
 TRANSIENT = {'audit', 'visitor_activity', 'role_sessions', 'access_profiles',
              'agent_receipts', 'agent_confirmations', 'agent_audit', 'notification_checks',
-             'sqlite_sequence'}
+             'auth_rate_events', 'auth_challenges', 'sqlite_sequence'}
 
 
 class Conflict(ValueError):
@@ -134,7 +135,7 @@ def _plan(s, guest_policy):
     for name, db in [('Live', c.live), ('Rehearsal', c.rehearsal)]:
         tables = database.list_tables(db)
         expected = TABLES - ({'sqlite_sequence'} if database.is_server(db) else set())
-        if _get(db, 'schema_version') != 14 or tables != expected:
+        if _get(db, 'schema_version') != 15 or tables != expected:
             blockers.append(name + ' has an unreviewed database schema. Use the matching transition release.')
         if db.execute("SELECT count(*) FROM notifications WHERE status='sending'").fetchone()[0]:
             blockers.append(name + ' has a notification still sending. Wait for its receipt.')
@@ -322,7 +323,7 @@ def apply(s, plan_digest, confirm, operation_id, actor, guest_policy='revoke'):
         if credential_blockers:raise Conflict(' '.join(credential_blockers))
         try:
             database.begin_immediate(db)
-            for table in ('roster','roster_members','team_assignments','sheets','participant_teams','judge_invites','registration_links','role_sessions','agent_confirmations'):
+            for table in ('roster','roster_members','team_assignments','sheets','participant_teams','judge_invites','registration_links','role_sessions','agent_confirmations','auth_challenges'):
                 db.execute('DELETE FROM '+table)
             db.execute('UPDATE access_profiles SET revoked=1')
             db.execute('UPDATE assistant_threads SET closed=1')
@@ -334,6 +335,7 @@ def apply(s, plan_digest, confirm, operation_id, actor, guest_policy='revoke'):
             for account_id in retired:
                 db.execute('UPDATE person_accounts SET active=0,revision=revision+1 WHERE id=?', (account_id,))
                 db.execute('UPDATE access_credentials SET active=0,password_box=NULL,revision=revision+1 WHERE account_id=?', (account_id,))
+                db.execute('DELETE FROM account_identities WHERE account_id=?', (account_id,))
             for g in judges:
                 db.execute("INSERT INTO account_grants(account_id,role,dataset,station,pair,member,subject) VALUES(?,'judge','live',?,0,0,'') ON CONFLICT(account_id,role,dataset) DO UPDATE SET station=excluded.station,pair=0,member=0,subject=''", (g['account_id'],g['station']))
             db.execute("DELETE FROM kv WHERE k NOT IN ('schema_version')")

@@ -67,18 +67,11 @@ class Registration(unittest.TestCase):
             # The desk on the event laptop itself keeps working as before.
             self.assertEqual(origin(hosted, 'localhost:8080'), 'http://localhost:8080')
             self.assertEqual(origin(local, '127.0.0.1:18155'), 'http://127.0.0.1:18155')
-            # A venue network without a configured address: phones use the address the desk used.
-            self.assertEqual(origin(local, '192.168.1.20:8080'), 'http://192.168.1.20:8080')
-            self.assertEqual(origin(local, '10.0.0.7'), 'http://10.0.0.7')
-            self.assertEqual(origin(local, '172.20.4.9:8080'), 'http://172.20.4.9:8080')
-            self.assertEqual(origin(local, '169.254.10.2:8080'), 'http://169.254.10.2:8080')
-            self.assertEqual(origin(local, 'event-laptop.local:8080'), 'http://event-laptop.local:8080')
-            # Anything a client could point at the wider internet is refused, never guessed.
-            for host in ('event.example.com', '203.0.113.9:8080', '8.8.8.8', 'evil.example.org', '', 'bad host', '192.168.1.20:99999', '192.168.1.20:x',
-                         # Numeric and bare names: browsers read the first three as public addresses,
-                         # and a bare service name is not something a phone can open.
-                         '134744072:8080', '0x8080808', '0', 'kevenos:8080', 'event-laptop', '192.168.1.20:\u00b2',
-                         '192.168.1.20.example.org', '192.168.001.020', '.local', 'a..local'):
+            # Without an https:// event address, no network address is ever handed to phones:
+            # plain HTTP on a venue network is not offered, and nothing is guessed.
+            for host in ('192.168.1.20:8080', '10.0.0.7', '172.20.4.9:8080', '169.254.10.2:8080', 'event-laptop.local:8080',
+                         'event.example.com', '203.0.113.9:8080', '8.8.8.8', 'evil.example.org', '', 'bad host', '192.168.1.20:99999',
+                         '134744072:8080', '0x8080808', '0', 'kevenos:8080', 'event-laptop', '192.168.1.20.example.org', '.local'):
                 with self.assertRaises(registration_desk.Conflict, msg=host):
                     origin(local, host)
             # A hosted deployment must state its address.
@@ -97,8 +90,13 @@ class Registration(unittest.TestCase):
                 os.environ['KEVENOS_PUBLIC_URL'] = value
                 with self.assertRaises(registration_desk.Conflict, msg=value):
                     origin(hosted, 'event.example.com')
-            os.environ['KEVENOS_PUBLIC_URL'] = 'http://192.168.1.20:8080'
-            self.assertEqual(origin(local, 'event-laptop'), 'http://192.168.1.20:8080')
+            # Plain HTTP is refused for any address other than this computer.
+            for value in ('http://192.168.1.20:8080', 'http://event.example.com', 'http://event-laptop.local'):
+                os.environ['KEVENOS_PUBLIC_URL'] = value
+                with self.assertRaises(registration_desk.Conflict, msg=value):
+                    origin(local, 'event-laptop')
+            os.environ['KEVENOS_PUBLIC_URL'] = 'http://localhost:8080'
+            self.assertEqual(origin(local, 'event-laptop'), 'http://localhost:8080')
             os.environ['KEVENOS_PUBLIC_URL'] = 'https://event.example.com:8443/desk/'
             self.assertEqual(origin(hosted, 'event.example.com'), 'https://event.example.com:8443/desk')
             os.environ.pop('KEVENOS_PUBLIC_URL')

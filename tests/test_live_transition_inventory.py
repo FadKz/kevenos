@@ -37,7 +37,7 @@ class TransitionInventory(unittest.TestCase):
                 INSERT INTO access_credentials VALUES('judge','rehearsal',1,'private-password-hash');
                 INSERT INTO account_grants VALUES('private-id','judge','rehearsal');
                 ''')
-                values = {'schema_version':14,'workspace_control':{'mode':'rehearsal'},
+                values = {'schema_version':15,'workspace_control':{'mode':'rehearsal'},
                           'event_configuration':{'participant_count':30},
                           'event_quiz_v1':{'edits':{},'members':{'private-id':{}},'answers':{'private-id':{'run1':{},'run2':{}}}},
                           'program':{'announce':'Private announcement'}}
@@ -67,7 +67,7 @@ class TransitionInventory(unittest.TestCase):
         (self.root / 'rehearsal/content.json').write_text('{"agenda":[{"title":"Break"}],"scenarios":[]}')
         self.assertEqual(I.inventory(self.root, self.content)['different_content_sections'], ['agenda'])
         with closing(sqlite3.connect(self.root / 'judging.db')) as db, db:
-            db.execute("UPDATE kv SET v='15' WHERE k='schema_version'")
+            db.execute("UPDATE kv SET v='16' WHERE k='schema_version'")
         with self.assertRaises(ValueError):
             I.inventory(self.root, self.content)
 

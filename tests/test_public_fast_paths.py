@@ -45,7 +45,7 @@ class PublicFastPaths(unittest.TestCase):
         workspace.sync.side_effect = AssertionError('asset accessed workspace')
         with patch.object(access.S, 'WORKSPACE', workspace), \
              patch.object(access.S.event_access, 'session', side_effect=AssertionError('asset accessed session')):
-            status, body, headers = access.request('GET', '/static/app.css')
+            status, body, headers = access.request('GET', '/static/app.css', headers={'Host': 'localhost'})
         self.assertEqual(status, 200)
         self.assertTrue(body)
         self.assertIn('public', headers['cache-control'][0])
@@ -59,7 +59,7 @@ class PublicFastPaths(unittest.TestCase):
     def test_assets_are_available_during_initialization(self):
         with patch.object(access.S, 'STARTING', True), \
              patch.object(access.S, 'READY') as ready:
-            status, body, _ = access.request('GET', '/static/app.css')
+            status, body, _ = access.request('GET', '/static/app.css', headers={'Host': 'localhost'})
         self.assertEqual(status, 200)
         self.assertTrue(body)
         ready.wait.assert_not_called()

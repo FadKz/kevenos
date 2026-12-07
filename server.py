@@ -295,13 +295,39 @@ def throttled(ip, record=False):
     """At most 8 wrong passwords, PINs or sign-in links per minute from one address.
 
     Counted in the shared auth database so every instance of a hosted
-    deployment enforces the same limit. Call outside an open transaction.
+    deployment enforces the same limit. The check (record=False) reserves a
+    slot for this request, so a burst of simultaneous guesses is counted
+    before any of them is verified; throttled(ip, True) keeps the slot as a
+    failure, and finish_signin_attempt() releases it otherwise when the
+    request ends. Call outside an open transaction.
     """
     auth = event_access.auth_db(sys.modules[__name__])
     if auth is None:
         return _throttled_in_memory(ip, record)
+    bucket = "signin-ip:" + str(ip)
     with LOCK, auth:
-        return auth_store.rate_limited(sys.modules[__name__], auth, "signin-ip:" + str(ip), SIGNIN_LIMIT, SIGNIN_WINDOW, record)
+        if record:
+            pending = getattr(REQUEST_AUTH, "signin_attempt", None)
+            if pending and pending[0] == bucket:
+                REQUEST_AUTH.signin_attempt = None      # the reserved slot becomes the recorded failure
+                return False
+            return auth_store.rate_limited(sys.modules[__name__], auth, bucket, SIGNIN_LIMIT, SIGNIN_WINDOW, True)
+        finish_signin_attempt()
+        attempt = auth_store.reserve_attempt(sys.modules[__name__], auth, bucket, SIGNIN_LIMIT, SIGNIN_WINDOW)
+        if attempt is None:
+            return True
+        REQUEST_AUTH.signin_attempt = (bucket, attempt)
+        return False
+
+
+def finish_signin_attempt():
+    """Release this request's reserved sign-in slot unless it was recorded as a failure."""
+    pending = getattr(REQUEST_AUTH, "signin_attempt", None)
+    REQUEST_AUTH.signin_attempt = None
+    auth = event_access.auth_db(sys.modules[__name__])
+    if pending and auth is not None:
+        with LOCK, auth:
+            auth_store.release_attempt(auth, pending[1])
 
 
 def _throttled_in_memory(ip, record=False):
@@ -1623,12 +1649,13 @@ class Handler(BaseHTTPRequestHandler):
         """
         if urlparse(self.path).path in ("/healthz", "/api/health") and self.command in ("GET", "HEAD"):
             return False
-        if public_origin.request_allowed(self.headers.get("Host", ""), hosted()):
-            return False
         try:
             address = public_origin.configured()
         except ValueError:
             address = ""
+        forwarded_http = hosted() and address and self.headers.get("X-Forwarded-Proto", "").strip().lower() == "http"
+        if not forwarded_http and public_origin.request_allowed(self.headers.get("Host", ""), hosted()):
+            return False
         if address and self.command in ("GET", "HEAD"):
             self.send_response(308)
             self.send_header("Location", address + (self.path if self.path.startswith("/") else "/"))
@@ -1834,6 +1861,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._dispatch_GET()
             finally:
                 REQUEST_AUTH.identity = None
+                finish_signin_attempt()
 
     def _dispatch_GET(self):
         try:
@@ -2056,6 +2084,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._dispatch_POST(b)
             finally:
                 REQUEST_AUTH.identity = None
+                finish_signin_attempt()
 
     def _dispatch_POST(self, b):
         try:

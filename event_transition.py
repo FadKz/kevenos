@@ -100,7 +100,7 @@ def _snapshot(db):
             continue
         # Table names are trusted schema identifiers, quoted defensively.
         rows = [{k:({'blob_sha256':_hash(v)} if isinstance(v,bytes) else v) for k,v in dict(r).items()} for r in db.execute('SELECT * FROM "'+table.replace('"','""')+'"')]
-        if table == 'access_credentials':
+        if table in ('access_credentials', 'account_identities'):
             for row in rows:
                 row.pop('last_used', None)
         result[table] = sorted(rows, key=_json)

@@ -325,6 +325,7 @@ def handle(s,h,path,body=None):
                 'after':grants(s,aid),'reason':reason,'source_id':body.get('source_id')}))
             h.send(200,{'ok':True,'revision':a['revision']+1,'reauthenticate':aid==ident.get('account_id')})
     except (ValueError,TypeError) as exc:h.send(400,{'error':str(exc)})
+    except database.integrity_errors():h.send(409,{'error':'Another change to these accounts was saved at the same time. Refresh and try again.'})
     return True
 
 

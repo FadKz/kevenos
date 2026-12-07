@@ -14,7 +14,11 @@ to a plain-HTTP address on a shared network.
 - A local kit without an `https://` address answers only on the computer it runs
   on (`http://localhost:8080`). A request from another device gets HTTP 421 with
   instructions. When an `https://` address is set, a plain-HTTP page request from
-  another device is redirected to it.
+  another device is redirected to it. This check reads the request's `Host`
+  header: it steers browsers to HTTPS but is not a firewall, so do not publish
+  a local kit's port to an untrusted network.
+- In hosted mode, a request the proxy reports as plain HTTP
+  (`X-Forwarded-Proto: http`) is redirected to the `https://` address.
 - QR codes and emailed sign-in details always use `KEVENOS_PUBLIC_URL`. They are
   declined until it is set.
 

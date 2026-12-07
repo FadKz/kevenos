@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -135,6 +136,46 @@ class SharedSignInState(unittest.TestCase):
         self.assertFalse(auth_store.rate_limited(S, S.DB, 'signin-ip:203.0.113.7', S.SIGNIN_LIMIT, S.SIGNIN_WINDOW,
                                                  now=time.time() + S.SIGNIN_WINDOW + 1))
         self.assertNotIn('203.0.113.7', json.dumps([dict(r) for r in S.DB.execute('SELECT * FROM auth_rate_events')]))
+
+    def test_simultaneous_attempts_are_counted_before_they_are_checked(self):
+        def attempt(release):
+            self.assertFalse(S.throttled('203.0.113.9'))
+            if release:
+                S.finish_signin_attempt()
+        for release in (True, True, False, False, False, False, False, False, False, False):
+            worker = threading.Thread(target=attempt, args=(release,))
+            worker.start(); worker.join()
+        # Eight attempts are still in flight (none verified yet): the ninth is refused.
+        self.assertTrue(S.throttled('203.0.113.9'))
+        self.assertEqual(S.DB.execute('SELECT count(*) FROM auth_rate_events').fetchone()[0], 8)
+        # A failure keeps its reserved slot instead of adding a second one.
+        S.DB.execute('DELETE FROM auth_rate_events')
+        S.DB.commit()
+        self.assertFalse(S.throttled('203.0.113.9'))
+        self.assertFalse(S.throttled('203.0.113.9', True))
+        S.finish_signin_attempt()
+        self.assertEqual(S.DB.execute('SELECT count(*) FROM auth_rate_events').fetchone()[0], 1)
+
+    def test_successful_sign_in_releases_its_slot(self):
+        for _ in range(S.SIGNIN_LIMIT + 2):
+            self.assertEqual(request('POST', '/api/access/login', {'password': S.CFG['password']})[0], 200)
+        self.assertEqual(S.DB.execute('SELECT count(*) FROM auth_rate_events').fetchone()[0], 0)
+        for _ in range(S.SIGNIN_LIMIT):
+            self.assertEqual(request('POST', '/api/access/login', {'password': 'wrong password'})[0], 403)
+        self.assertEqual(request('POST', '/api/access/login', {'password': S.CFG['password']})[0], 429)
+
+    def test_challenge_subject_comparison_handles_any_text(self):
+        with S.LOCK, S.DB:
+            token = auth_store.issue_challenge(S, S.DB, 'email.link', {'ok': True}, 60, subject='renée')
+        self.assertIsNone(auth_store.peek_challenge(S, S.DB, 'email.link', token, subject='zoë'))
+        self.assertIsNone(auth_store.peek_challenge(S, S.DB, 'email.link', token, subject=7))
+        self.assertEqual(auth_store.peek_challenge(S, S.DB, 'email.link', token, subject='renée'), {'ok': True})
+
+    def test_hosted_requests_forwarded_over_plain_http_are_sent_to_https(self):
+        with patch.dict(os.environ, {'KEVENOS_PUBLIC_URL': 'https://event.example.com'}):
+            status, _, headers = request('GET', '/admin', headers={'X-Forwarded-Proto': 'http'})
+            self.assertEqual((status, headers['location']), (308, ['https://event.example.com/admin']))
+            self.assertNotIn(request('GET', '/admin', headers={'X-Forwarded-Proto': 'https'})[0], (308, 421))
 
     def test_identities_are_unique_and_follow_linked_accounts(self):
         admin = login_owner()

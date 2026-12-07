@@ -27,7 +27,7 @@ LABEL = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?')
 def migrate(db):
     db.executescript('''
     CREATE TABLE IF NOT EXISTS auth_rate_events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, bucket TEXT NOT NULL, ts REAL NOT NULL);
+      id TEXT PRIMARY KEY, bucket TEXT NOT NULL, ts REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS auth_rate_bucket ON auth_rate_events(bucket, ts);
     CREATE TABLE IF NOT EXISTS auth_challenges (
       digest TEXT PRIMARY KEY, purpose TEXT NOT NULL, subject TEXT NOT NULL,
@@ -78,9 +78,32 @@ def rate_limited(s, db, bucket, limit, window, record=False, now=None):
     key = _digest(s, 'rate', bucket)
     if record:
         db.execute('DELETE FROM auth_rate_events WHERE ts<?', (now - RATE_RETENTION,))
-        db.execute('INSERT INTO auth_rate_events(bucket,ts) VALUES(?,?)', (key, now))
+        db.execute('INSERT INTO auth_rate_events(id,bucket,ts) VALUES(?,?,?)', (secrets.token_hex(16), key, now))
     count = db.execute('SELECT count(*) FROM auth_rate_events WHERE bucket=? AND ts>?', (key, now - window)).fetchone()[0]
     return count >= limit
+
+
+def reserve_attempt(s, db, bucket, limit, window, now=None):
+    """Count this attempt before it is checked, so simultaneous attempts cannot all slip under the limit.
+
+    Returns the reservation id, or None when the bucket is already full. Keep the
+    reservation for a failed attempt; release it for any other outcome. Call with
+    LOCK held inside a transaction.
+    """
+    now = time.time() if now is None else now
+    key = _digest(s, 'rate', bucket)
+    attempt = secrets.token_hex(16)
+    db.execute('DELETE FROM auth_rate_events WHERE ts<?', (now - RATE_RETENTION,))
+    db.execute('INSERT INTO auth_rate_events(id,bucket,ts) VALUES(?,?,?)', (attempt, key, now))
+    count = db.execute('SELECT count(*) FROM auth_rate_events WHERE bucket=? AND ts>?', (key, now - window)).fetchone()[0]
+    if count > limit:
+        db.execute('DELETE FROM auth_rate_events WHERE id=?', (attempt,))
+        return None
+    return attempt
+
+
+def release_attempt(db, attempt):
+    db.execute('DELETE FROM auth_rate_events WHERE id=?', (attempt,))
 
 
 def issue_challenge(s, db, purpose, payload, ttl, subject=''):
@@ -123,7 +146,8 @@ def _live(s, db, purpose, token, subject):
         return None
     row = db.execute('SELECT * FROM auth_challenges WHERE digest=? AND purpose=? AND expires>?',
                      (_digest(s, 'challenge', token), purpose, time.time())).fetchone()
-    if not row or (subject is not None and not hmac.compare_digest(row['subject'], subject)):
+    if not row or (subject is not None and (not isinstance(subject, str)
+                                                or not hmac.compare_digest(row['subject'].encode(), subject.encode()))):
         return None
     return row
 

@@ -103,7 +103,8 @@
         'Admin needs a passkey sign-in. ' + (data.passkeys.length ? 'Sign out and sign in with your passkey to open Admin.' : 'Add a passkey to open Admin.') :
         change ? 'Sign in with one of your passkeys to add, rename or remove passkeys.' :
         'Sign in with your fingerprint, face or device PIN instead of a password.';
-      $('home-passkeys-add').hidden = change || !KEV.passkeys.supported;
+      $('home-passkeys-add').hidden = change || !KEV.passkeys.supported || me.assurance === 'participant_qr';
+      if (me.assurance === 'participant_qr' && !data.passkeys.length) $('home-passkeys-note').textContent = 'Sign in with your password to add a passkey.';
       $('home-passkeys-list').querySelectorAll('button').forEach(b => b.hidden = change);
       $('home-passkeys').hidden = false;
     }

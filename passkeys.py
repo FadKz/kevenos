@@ -10,10 +10,10 @@ A session signed in with a passkey has assurance 'passkey'. When
 KEVENOS_ADMIN_PASSKEY_REQUIRED=1, only such a session can open the Admin
 dashboard (see event_roles.enrich).
 """
-import hashlib
 import hmac
 import json
 import re
+import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -55,11 +55,6 @@ def relying_party():
     return parts.hostname, parts.scheme + '://' + parts.netloc
 
 
-def user_handle(s, account_id):
-    """A stable opaque WebAuthn user id; reveals nothing about the account."""
-    return hmac.digest(s.CFG['secret'].encode(), b'kevenos:passkey-user:' + account_id.encode(), 'sha256')
-
-
 def _db(s):
     return s.event_access.auth_db(s)
 
@@ -68,6 +63,11 @@ def _passkeys(s, account_id, rp_id):
     return [dict(r) for r in _db(s).execute(
         "SELECT * FROM account_identities WHERE account_id=? AND kind='passkey' AND issuer=? ORDER BY created",
         (account_id, rp_id))]
+
+
+def _any_passkey(s, account_id):
+    """Passkeys for any address count: changing KEVENOS_PUBLIC_URL must not reopen enrolment."""
+    return _db(s).execute("SELECT 1 FROM account_identities WHERE account_id=? AND kind='passkey'", (account_id,)).fetchone() is not None
 
 
 def _label(value, default):
@@ -98,13 +98,14 @@ def _signed_in(s, h):
 
 
 def _may_change(s, parent, rp_id):
-    """Once an account has a passkey, only a passkey session may add, rename or remove one."""
-    if _passkeys(s, parent['account_id'], rp_id) and parent.get('assurance') != 'passkey':
-        raise PermissionError('Sign in with one of your passkeys to change them.')
+    """Once an account has a passkey, only a passkey session may add, rename or remove one.
+
+    A participant QR is a bearer link that staff can mint, so it never enrols a passkey.
+    """
     if parent.get('assurance') == 'participant_qr':
-        roles = {r['role'] for r in _db(s).execute('SELECT role FROM account_grants WHERE account_id=?', (parent['account_id'],))}
-        if roles - {'participant'}:
-            raise PermissionError('Sign in with your password to add a passkey to an account with staff roles.')
+        raise PermissionError('Sign in with your password to add a passkey.')
+    if _any_passkey(s, parent['account_id']) and parent.get('assurance') != 'passkey':
+        raise PermissionError('Sign in with one of your passkeys to change them.')
 
 
 def handle_get(s, h, path):
@@ -157,14 +158,16 @@ def register_options(s, h, body, rp):
         existing = _passkeys(s, parent['account_id'], rp_id)
         if len(existing) >= MAX_PER_ACCOUNT:
             raise ValueError('Remove a passkey before adding another (up to %d).' % MAX_PER_ACCOUNT)
+        handle = secrets.token_bytes(32)
         options = webauthn.generate_registration_options(
-            rp_id=rp_id, rp_name='KevenOS', user_id=user_handle(s, parent['account_id']),
+            rp_id=rp_id, rp_name='KevenOS', user_id=handle,
             user_name=parent.get('account_label') or parent['label'], timeout=TIMEOUT_MS,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UserVerificationRequirement.REQUIRED),
             exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(r['subject'])) for r in existing])
         ceremony = auth_store.issue_challenge(s, db, 'passkey.register', {
-            'challenge': bytes_to_base64url(options.challenge), 'session': parent['digest']},
+            'challenge': bytes_to_base64url(options.challenge), 'session': parent['digest'],
+            'user_handle': bytes_to_base64url(handle)},
             CEREMONY_TTL, subject=parent['account_id'])
     h.send(200, {'ceremony': ceremony, 'publicKey': json.loads(options_to_json(options))})
 
@@ -195,7 +198,7 @@ def register(s, h, body, rp):
         identity = auth_store.add_identity(db, parent['account_id'], 'passkey', rp_id,
                                            bytes_to_base64url(verified.credential_id), label, {
             'public_key': bytes_to_base64url(verified.credential_public_key),
-            'sign_count': verified.sign_count, 'transports': transports,
+            'sign_count': verified.sign_count, 'transports': transports, 'user_handle': ceremony['user_handle'],
             'backed_up': bool(verified.credential_backed_up), 'aaguid': str(verified.aaguid)})
         # Creating a passkey with user verification in this browser proves it from now on.
         # Participant QR sessions keep their narrow scope.
@@ -242,7 +245,8 @@ def login(s, h, body, rp):
             data = json.loads(row['data'])
             handle = (body['credential'].get('response') or {}).get('userHandle')
             try:
-                if handle is not None and not hmac.compare_digest(base64url_to_bytes(handle), user_handle(s, row['account_id'])):
+                # Discoverable credentials always return the handle this credential was created with.
+                if not isinstance(handle, str) or not hmac.compare_digest(base64url_to_bytes(handle), base64url_to_bytes(data['user_handle'])):
                     raise InvalidAuthenticationResponse('user handle mismatch')
                 verified = webauthn.verify_authentication_response(
                     credential=body['credential'], expected_challenge=base64url_to_bytes(ceremony['challenge']),
@@ -306,8 +310,3 @@ def manage(s, h, body, rp):
         s.audit('account', 'passkey-' + ('renamed' if body['action'] == 'rename' else 'removed'),
                 json.dumps({'account_id': parent['account_id'], 'identity': target['id']}))
     h.send(200, {'ok': True})
-
-
-def credential_hash(credential_id):
-    """For logs: never write raw credential ids."""
-    return hashlib.sha256(credential_id.encode()).hexdigest()[:12]

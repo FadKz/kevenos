@@ -162,6 +162,48 @@ class Passkeys(base.unittest.TestCase):
         self.call('POST', '/api/access/passkeys/manage', {'action': 'remove', 'id': added['id']}, signed)
         self.assertEqual(self.call('GET', '/api/access/passkeys', cookie=signed)[0]['passkeys'], [])
 
+    def revision(self, account_id):
+        return S.AUTH_DB.execute('SELECT revision FROM person_accounts WHERE id=?', (account_id,)).fetchone()['revision']
+
+    def test_sign_in_requires_the_stored_user_handle(self):
+        _, cookie = self.person([{'role': 'judge', 'station': 1}])
+        device = Authenticator()
+        self.add(cookie, device)
+        self.passkey_login(device, status=403, handle=False)
+        real = device.user_handle
+        device.user_handle = b64(secrets.token_bytes(32))
+        self.passkey_login(device, status=403)
+        device.user_handle = real
+        self.passkey_login(device)
+
+    def test_linking_accounts_drops_the_source_passkeys(self):
+        retained, _ = self.person([{'role': 'admin'}])
+        source, cookie = self.person([{'role': 'registration'}])
+        device = Authenticator()
+        self.add(cookie, device)
+        aid, sid = retained['credential']['id'], source['credential']['id']
+        self.call('POST', '/api/admin/accounts', {'action': 'link', 'id': aid, 'revision': self.revision(aid),
+            'source_id': sid, 'source_revision': self.revision(sid), 'reason': 'Same verified person',
+            'confirm': 'LINK AND RETIRE SOURCE PASSWORD'})
+        self.assertIsNone(S.AUTH_DB.execute("SELECT 1 FROM account_identities WHERE kind='passkey'").fetchone())
+        self.passkey_login(device, status=403)
+
+    def test_admin_can_reset_a_persons_passkeys(self):
+        issued, cookie = self.person([{'role': 'judge', 'station': 1}])
+        device = Authenticator()
+        self.add(cookie, device)
+        aid = issued['credential']['id']
+        self.call('POST', '/api/admin/accounts', {'action': 'reset-passkeys', 'id': aid, 'revision': self.revision(aid),
+                                                  'reason': 'Lost phone'})
+        self.passkey_login(device, status=403)
+        self.add(self.login('desk', issued['password']), Authenticator())
+
+    def test_participant_qr_sessions_cannot_enrol(self):
+        issued, cookie = self.person([{'role': 'judge', 'station': 1}])
+        S.AUTH_DB.execute("UPDATE role_sessions SET assurance='participant_qr',dataset=? WHERE digest=?", (S.event_access.active_dataset(S), S.credential_digest(cookie.split('=', 1)[1]),))
+        S.AUTH_DB.commit()
+        self.call('POST', '/api/access/passkeys/register/options', {}, cookie, status=403)
+
     def test_owner_recovery_guest_and_profiles_cannot_hold_passkeys(self):
         self.call('POST', '/api/access/passkeys/register/options', {}, self.admin, status=403)
         guest = self.login('guest', S.CFG['guest_password'])

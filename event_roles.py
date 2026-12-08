@@ -305,6 +305,8 @@ def handle(s,h,path,body=None):
                 protect_quiz_link(s, (aid, source))
                 revoke_sessions(db,source)
                 db.execute('UPDATE account_grants SET account_id=? WHERE account_id=?',(aid,source))
+                # A passkey proves the source person only; it must never unlock the retained account.
+                db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='passkey'",(source,))
                 db.execute('UPDATE account_identities SET account_id=? WHERE account_id=?',(aid,source))
                 db.execute('UPDATE access_credentials SET active=0,password_box=NULL WHERE account_id=?',(source,))
                 db.execute('UPDATE person_accounts SET active=0,revision=revision+1 WHERE id=?',(source,))
@@ -314,6 +316,10 @@ def handle(s,h,path,body=None):
                 if email and db.execute("SELECT 1 FROM person_accounts WHERE email=? AND active=1 AND id<>?",(email,aid)).fetchone():
                     raise ValueError('This email address already belongs to another account.')
                 db.execute('UPDATE person_accounts SET email=? WHERE id=?',(email,aid))
+            elif body.get('action')=='reset-passkeys':
+                # For a lost device or a changed public address. The person signs in with
+                # their password and adds a passkey again.
+                db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='passkey'",(aid,))
             else:raise ValueError('Choose an account action.')
             db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?',(aid,))
             revoke_sessions(db,aid)

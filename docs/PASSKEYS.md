@@ -8,11 +8,11 @@ key. Passkeys work in hosted mode (`KEVENOS_HOSTED=1`) at the `https://` address
 ## How it works
 
 - The relying party is the host name of `KEVENOS_PUBLIC_URL`. Passkeys created for
-  one address do not work at another, so changing the public address means people
-  add their passkeys again (their passwords keep working).
+  one address do not work at another. After changing the public address, an Admin
+  resets each person's passkeys (below) and people add them again.
 - Every passkey is discoverable and requires user verification. KevenOS keeps only
-  the public key, the signature counter, transports and the backup flag; the user
-  id sent to the device is an opaque value derived from the event secret.
+  the public key, the signature counter, transports, the backup flag and the random
+  user handle created with the passkey, which sign-in must return.
 - Ceremony challenges are single-use, last five minutes and are stored in the
   shared auth database, so a multi-instance deployment works.
 - A session signed in with a passkey has assurance `passkey`. Staff sessions keep
@@ -23,11 +23,14 @@ key. Passkeys work in hosted mode (`KEVENOS_HOSTED=1`) at the `https://` address
 People add, rename and remove passkeys on **Home**. Participants who open their
 dashboard straight away can reach the list at `/home#passkeys`.
 
-- Adding the first passkey works from a password or participant QR session. A
-  participant QR session cannot add one to an account that also holds staff roles.
+- Adding the first passkey needs a password sign-in. A participant QR sign-in
+  cannot add one, because staff can create those links.
 - Once an account has a passkey, only a passkey sign-in can add, rename or
   remove passkeys. Someone who learns the password cannot replace them.
 - Up to ten passkeys per account.
+- Admin can remove every passkey of an account (lost device, changed address)
+  with the accounts API action `reset-passkeys`. This also signs the person out.
+- Linking two accounts removes the passkeys of the retired source account.
 - The owner recovery sign-in (`KEVENOS_PASSWORD`) and the shared Guest access
   cannot hold passkeys.
 

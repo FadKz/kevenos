@@ -1,7 +1,15 @@
-"""Explicit Admin mail: durable duplicate protection and isolated SMTP TLS.
+"""Explicit Admin mail: durable duplicate protection and verified SMTP TLS.
 
-Call migrate once at startup before serving requests. The Unix relay carries
-SMTP with mandatory STARTTLS to the fixed provider. No automatic delivery retry.
+Call migrate once at startup before serving requests. Two transports, chosen by
+KEVENOS_SMTP_TRANSPORT:
+
+- relay (default): a Unix-socket relay carries SMTP with mandatory STARTTLS to
+  the fixed provider in KEVENOS_SMTP_HOST.
+- smtp: a direct connection to any SMTP provider on port 587 or 2525 (mandatory
+  STARTTLS) or 465 (implicit TLS). Certificates and hostnames are always verified,
+  and the client always authenticates.
+
+No automatic delivery retry.
 """
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -36,6 +44,9 @@ NO_SIGN_IN_ADDRESS = ('Sign-in details cannot be emailed until the event address
 SENDER = os.environ.get('KEVENOS_MAIL_SENDER', 'noreply@example.com')
 SMTP_HOST = os.environ.get('KEVENOS_SMTP_HOST', 'smtp.example.com')
 SMTP_SOCKET = '/run/notifications/smtp.sock'
+STARTTLS_PORTS = (587, 2525)
+IMPLICIT_TLS_PORTS = (465,)
+HOSTNAME = re.compile(r'(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+')
 LIMIT_PER_DAY = 100
 LIMIT_PER_MINUTE = 10
 PUBLIC_FIELDS = 'id,recipient,subject,status,created,completed,error'
@@ -63,6 +74,45 @@ class SocketSMTP(smtplib.SMTP):
         except BaseException:
             raw.close()
             raise
+
+
+class DirectSMTP(smtplib.SMTP):
+    """A provider connection on a STARTTLS port; authenticated_client requires the upgrade."""
+
+
+class DirectSMTPS(smtplib.SMTP_SSL):
+    """A provider connection with TLS from the first byte (port 465)."""
+
+
+def transport() -> dict | None:
+    """The configured transport, or None when the settings are incomplete or unsafe."""
+    mode = os.environ.get('KEVENOS_SMTP_TRANSPORT', 'relay').strip().lower() or 'relay'
+    helo = os.environ.get('KEVENOS_MAIL_HELO', 'event.example.com')
+    if mode == 'relay':
+        return {'mode': 'relay', 'host': SMTP_HOST, 'port': 587, 'tls': 'starttls', 'username': SENDER, 'helo': helo}
+    if mode != 'smtp':
+        return None
+    host = os.environ.get('KEVENOS_SMTP_HOST', '').strip().lower()
+    port = os.environ.get('KEVENOS_SMTP_PORT', '587').strip()
+    username = os.environ.get('KEVENOS_SMTP_USERNAME', '').strip() or SENDER
+    if not HOSTNAME.fullmatch(host) or not port.isascii() or not port.isdigit():
+        return None
+    port = int(port)
+    if port not in STARTTLS_PORTS + IMPLICIT_TLS_PORTS:
+        return None
+    if not 1 <= len(username) <= 254 or any(ord(c) < 33 or ord(c) == 127 for c in username):
+        return None
+    return {'mode': 'smtp', 'host': host, 'port': port, 'username': username, 'helo': helo,
+            'tls': 'implicit' if port in IMPLICIT_TLS_PORTS else 'starttls'}
+
+
+def open_client(settings: dict) -> smtplib.SMTP:
+    if settings['mode'] == 'relay':
+        return SocketSMTP()
+    if settings['tls'] == 'implicit':
+        return DirectSMTPS(host=settings['host'], port=settings['port'], timeout=12,
+                           local_hostname=settings['helo'], context=ssl.create_default_context())
+    return DirectSMTP(host=settings['host'], port=settings['port'], timeout=12, local_hostname=settings['helo'])
 
 
 def migrate(db: Any) -> None:
@@ -219,8 +269,10 @@ def secret_path() -> Path:
 
 
 def configured() -> bool:
-    return (os.environ.get('KEVENOS_SMTP_ENABLED') == '1' and secret_path().is_file()
-            and Path(SMTP_SOCKET).is_socket())
+    settings = transport()
+    if os.environ.get('KEVENOS_SMTP_ENABLED') != '1' or settings is None or not secret_path().is_file():
+        return False
+    return settings['mode'] != 'relay' or Path(SMTP_SOCKET).is_socket()
 
 
 def smtp_password() -> str:
@@ -299,19 +351,24 @@ def close_smtp(client: Any) -> None:
             client.close()
 
 
-def authenticated_client(password: str) -> SocketSMTP:
-    client = SocketSMTP()
+def authenticated_client(password: str) -> smtplib.SMTP:
+    settings = transport()
+    if settings is None:
+        raise smtplib.SMTPException('Unavailable')
+    client = open_client(settings)
     try:
         code, _ = client.ehlo()
         if code != 250:
             raise smtplib.SMTPHeloError(code, b'Unavailable')
-        # _host is the fixed provider hostname, so stdlib STARTTLS uses it for
-        # SNI and certificate hostname validation even over the Unix relay.
-        client.starttls(context=ssl.create_default_context())
-        code, _ = client.ehlo()
-        if code != 250:
-            raise smtplib.SMTPHeloError(code, b'Unavailable')
-        client.login(SENDER, password)
+        if settings['tls'] == 'starttls':
+            # _host is the provider hostname (also over the Unix relay), so stdlib
+            # STARTTLS uses it for SNI and certificate hostname validation. A
+            # server without STARTTLS raises SMTPNotSupportedError: no plaintext.
+            client.starttls(context=ssl.create_default_context())
+            code, _ = client.ehlo()
+            if code != 250:
+                raise smtplib.SMTPHeloError(code, b'Unavailable')
+        client.login(settings['username'], password)
         return client
     except BaseException:
         client.close()
@@ -358,7 +415,8 @@ def handle_get(s: Any, h: Any, path: str, q: dict) -> bool:
     rehearsal = event_access.active_dataset(s) == 'rehearsal'
     h.send(200, {'sender': SENDER, 'enabled': not rehearsal and configured(),
                  'disabled_reason': REHEARSAL_DISABLED if rehearsal else '', 'limit_per_day': LIMIT_PER_DAY,
-                 'remaining': left, 'messages': messages, 'smtp_host': SMTP_HOST})
+                 'remaining': left, 'messages': messages, 'smtp_host': (transport() or {}).get('host', ''),
+                 'transport': (transport() or {}).get('mode', '')})
     return True
 
 

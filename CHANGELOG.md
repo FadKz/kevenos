@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Send email through any SMTP provider: `KEVENOS_SMTP_TRANSPORT=smtp` with a
+  host, port 587 or 2525 (STARTTLS required) or 465 (implicit TLS), and an
+  optional login name. Certificates are always verified and the client always
+  authenticates. The Unix-socket relay remains the default. See `docs/MAIL.md`.
+
 - Require HTTPS for every device other than the computer running KevenOS.
   `KEVENOS_PUBLIC_URL` must be an `https://` address (plain `http://` only for
   localhost), hosted mode refuses to start without one, and a local kit without

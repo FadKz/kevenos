@@ -1,4 +1,5 @@
 """Notification tests use synthetic credentials and never contact SMTP."""
+import tempfile
 import unittest
 import os
 from pathlib import Path
@@ -286,6 +287,85 @@ class SMTPTransport(unittest.TestCase):
                 client._get_socket('other.example', 587, 12)
             with self.assertRaises(ValueError):
                 client._get_socket(M.SMTP_HOST, 465, 12)
+
+
+
+class DirectTransport(unittest.TestCase):
+    def settings(self, **values):
+        base = {'KEVENOS_SMTP_TRANSPORT': 'smtp', 'KEVENOS_SMTP_HOST': 'smtp.provider.example', 'KEVENOS_SMTP_PORT': '587'}
+        base.update(values)
+        return patch.dict(os.environ, base)
+
+    def test_settings_are_validated_and_fail_closed(self):
+        with self.settings():
+            self.assertEqual(M.transport()['tls'], 'starttls')
+            self.assertEqual(M.transport()['username'], M.SENDER)
+        with self.settings(KEVENOS_SMTP_PORT='465', KEVENOS_SMTP_USERNAME='apikey'):
+            self.assertEqual((M.transport()['tls'], M.transport()['username']), ('implicit', 'apikey'))
+        with self.settings(KEVENOS_SMTP_PORT='2525'):
+            self.assertEqual(M.transport()['port'], 2525)
+        for values in ({'KEVENOS_SMTP_PORT': '25'}, {'KEVENOS_SMTP_PORT': 'x'}, {'KEVENOS_SMTP_PORT': '５８７'},
+                       {'KEVENOS_SMTP_HOST': ''}, {'KEVENOS_SMTP_HOST': 'https://smtp.provider.example'},
+                       {'KEVENOS_SMTP_HOST': 'localhost'}, {'KEVENOS_SMTP_HOST': 'smtp.provider.example:587'},
+                       {'KEVENOS_SMTP_USERNAME': 'two words'}, {'KEVENOS_SMTP_TRANSPORT': 'http'}):
+            with self.settings(**values):
+                self.assertIsNone(M.transport(), values)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'KEVENOS_SMTP_PASSWORD').write_text('synthetic-smtp-password')
+            with self.settings(KEVENOS_SMTP_ENABLED='1', KEVENOS_SECRETS_DIR=folder), \
+                    patch.object(M.Path, 'is_socket', return_value=False):
+                self.assertTrue(M.configured(), 'a direct transport does not need the relay socket')
+            with self.settings(KEVENOS_SMTP_ENABLED='1', KEVENOS_SECRETS_DIR=folder, KEVENOS_SMTP_PORT='25'):
+                self.assertFalse(M.configured())
+
+    def test_starttls_port_requires_a_verified_upgrade_before_login(self):
+        with self.settings(KEVENOS_SMTP_USERNAME='mailer@event.example.com'), \
+                patch.object(M, 'DirectSMTP') as smtp:
+            client = smtp.return_value
+            client.ehlo.return_value = (250, b'ready')
+            self.assertIs(M.authenticated_client('secret'), client)
+            smtp.assert_called_once_with(host='smtp.provider.example', port=587, timeout=12, local_hostname='event.example.com')
+            context = client.starttls.call_args.kwargs['context']
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            client.login.assert_called_once_with('mailer@event.example.com', 'secret')
+            calls = [name for name, _, _ in client.mock_calls]
+            self.assertLess(calls.index('starttls'), calls.index('login'))
+
+    def test_server_without_starttls_is_never_sent_credentials(self):
+        with self.settings(), patch.object(M, 'DirectSMTP') as smtp:
+            client = smtp.return_value
+            client.ehlo.return_value = (250, b'ready')
+            client.starttls.side_effect = smtplib.SMTPNotSupportedError('STARTTLS extension not supported by server.')
+            with self.assertRaises(smtplib.SMTPNotSupportedError):
+                M.authenticated_client('secret')
+            client.login.assert_not_called()
+            client.close.assert_called_once()
+            self.assertEqual(M.deliver(str(uuid.uuid4()), 'recipient@example.com', 'Subject', 'Body', 'secret'),
+                             ('failed', M.FAILED))
+            client.sendmail.assert_not_called()
+
+    def test_implicit_tls_port_verifies_the_certificate(self):
+        with self.settings(KEVENOS_SMTP_PORT='465'), patch.object(M, 'DirectSMTPS') as smtps:
+            client = smtps.return_value
+            client.ehlo.return_value = (250, b'ready')
+            M.authenticated_client('secret')
+            kwargs = smtps.call_args.kwargs
+            self.assertEqual((kwargs['host'], kwargs['port']), ('smtp.provider.example', 465))
+            self.assertTrue(kwargs['context'].check_hostname)
+            self.assertEqual(kwargs['context'].verify_mode, ssl.CERT_REQUIRED)
+            client.starttls.assert_not_called()
+            client.login.assert_called_once_with(M.SENDER, 'secret')
+
+    def test_direct_smtps_class_wraps_with_the_provider_hostname(self):
+        context = ssl.create_default_context()
+        with patch.object(M.socket, 'create_connection') as connect, \
+                patch.object(context, 'wrap_socket') as wrap, \
+                patch.object(smtplib.SMTP, 'getreply', return_value=(220, b'ready')):
+            M.DirectSMTPS(host='smtp.provider.example', port=465, timeout=12, local_hostname='event.example.com', context=context)
+            connect.assert_called_once()
+            self.assertEqual(connect.call_args.args[0], ('smtp.provider.example', 465))
+            wrap.assert_called_once_with(connect.return_value, server_hostname='smtp.provider.example')
 
 
 if __name__ == '__main__':

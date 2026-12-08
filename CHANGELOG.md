@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Sign in with a passkey. People add, rename and remove passkeys on Home and use
+  "Sign in with a passkey" on the sign-in page. Once an account has a passkey, only
+  a passkey sign-in can change its passkeys. `KEVENOS_ADMIN_PASSKEY_REQUIRED=1`
+  limits the Admin dashboard to passkey sessions. Hosted mode only; see
+  `docs/PASSKEYS.md`. New dependency: `webauthn`.
+
 - Send email through any SMTP provider: `KEVENOS_SMTP_TRANSPORT=smtp` with a
   host, port 587 or 2525 (STARTTLS required) or 465 (implicit TLS), and an
   optional login name. Certificates are always verified and the client always

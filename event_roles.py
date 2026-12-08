@@ -5,6 +5,7 @@ import sqlite3
 import database
 from contextlib import closing
 import time
+import auth_store
 
 ROLES = {
  'guest': ('Event information','/guest'), 'participant': ('My Event','/participant'),
@@ -70,6 +71,11 @@ def enrich(s,out,c):
     if not account or out.get('account_revision',0) not in (0,account['revision']): return None
     out.update(account_id=aid,account_label=account['label'],account_revision=account['revision'],
                grants=grants(s,aid,out.get('assurance','password')))
+    if s.hosted() and auth_store.admin_passkey_required() and out.get('assurance')!='passkey' and any(g['role']=='admin' for g in out['grants']):
+        # Admin needs a passkey sign-in. Other roles of the account stay available.
+        out['grants']=[g for g in out['grants'] if g['role']!='admin']
+        out['passkey_required']=True
+        if out['role']=='admin':out['role']='home'
     return out
 
 
@@ -107,7 +113,7 @@ def select(s,headers,parent):
 
 def guard(s,h,path,body=None):
     if not s.hosted() or not path.startswith('/api/'):return False
-    if path in ('/api/access/login','/api/access/logout', '/api/access/registration-link'):return False
+    if path in ('/api/access/login','/api/access/logout', '/api/access/registration-link','/api/access/passkeys/login/options','/api/access/passkeys/login'):return False
     parent=s.event_access.root_session(s,h.headers)
     ident=s.event_access.session(s,h.headers)
     if h.headers.get('X-Dashboard') and parent and not ident:
@@ -126,11 +132,11 @@ def guard(s,h,path,body=None):
         return False
     if role=='desk' or ident.get('impersonation') and role not in ('organizer','scoring'):return False
     if role=='home':
-        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout'):return False
+        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout') or path.startswith('/api/access/passkeys'):return False
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if ident.get('impersonation') and path in ('/api/access/impersonate','/api/access/impersonate/end'):return False
     common={'/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/help','/api/event','/api/access/logout'}
-    if path in common or path.startswith('/api/resources/'):return False
+    if path in common or path.startswith('/api/resources/') or path.startswith('/api/access/passkeys'):return False
     if role=='home':
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if role not in ('organizer','scoring'):return False

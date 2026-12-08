@@ -32,7 +32,7 @@ def epoch(s):
 def destination(ident):
     if ident.get('dashboard') in ('home','organizer','scoring'):return '/'+ident['dashboard']
     return '/judge/%d' % ident['station'] if ident['role'] == 'judge' else {
-        'organizer':'/organizer','scoring':'/scoring','admin': '/admin', 'desk': '/desk', 'registration': '/registration', 'participant': '/participant', 'guest': '/guest'}[ident['role']]
+        'organizer':'/organizer','scoring':'/scoring','home':'/home','admin': '/admin', 'desk': '/desk', 'registration': '/registration', 'participant': '/participant', 'guest': '/guest'}[ident['role']]
 
 
 def draft_key(s, ident):
@@ -145,7 +145,7 @@ def guard(s, h, path, write=False):
     """Run before all domain handlers. A bad child never becomes its parent."""
     if not s.hosted():
         return False
-    if path in ('/api/access/login', '/api/login', '/api/site-login', '/api/site-logout', '/api/role-logout'):
+    if path in ('/api/access/login', '/api/login', '/api/site-login', '/api/site-logout', '/api/role-logout', '/api/access/passkeys/login/options', '/api/access/passkeys/login'):
         return False
     if s.event_access.event_roles.guard(s,h,path):return True
     ident = s.event_access.session(s, h.headers)

@@ -25,6 +25,10 @@ Local startup creates synthetic credentials in `config.json`. For hosted use,
 set `KEVENOS_HOSTED=1`, project credentials from read-only secret files and configure
 `KEVENOS_PUBLIC_URL`. Never commit the generated configuration or `data/` directory.
 
+Other devices must use HTTPS. `KEVENOS_PUBLIC_URL` must be an `https://` address
+(plain `http://` only for `localhost`); without one, a local kit answers only on the
+computer it runs on. Venue options are in [`docs/HTTPS.md`](docs/HTTPS.md).
+
 ## Optional integrations
 
 - Mail: `KEVENOS_MAIL_SENDER`, `KEVENOS_SMTP_HOST`, `KEVENOS_MAIL_HELO`,
@@ -46,8 +50,8 @@ docker build -t kevenos:1.2.0 .
 docker run --rm -p 8080:8080 -v kevenos_data:/data kevenos:1.2.0
 ```
 
-Open `http://localhost:8080`. Use a reverse proxy with HTTPS for a hosted
-deployment. The separate public landing page builds from `Dockerfile.website`.
+Open `http://localhost:8080` on the same computer. Other devices need a reverse
+proxy with HTTPS and `KEVENOS_PUBLIC_URL`; see [`docs/HTTPS.md`](docs/HTTPS.md). The separate public landing page builds from `Dockerfile.website`.
 
 For a small hosted event, [`compose.event.yaml`](compose.event.yaml) provides
 one app, PostgreSQL and a Caddy HTTPS proxy. See

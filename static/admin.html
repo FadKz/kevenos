@@ -1153,8 +1153,7 @@ async function vSystem() {
   if (generation !== sectionKey) return;
   DS = status;
   links = settings;
-  const networkHost = links.host || links.ip;
-  const base = links.hosted || !networkHost ? location.origin : location.protocol + '//' + networkHost + ':' + links.port;
+  const base = links.hosted || !links.public_url ? location.origin : links.public_url;
   $('main').innerHTML = configurationForm(setup, workspace) + workspaceSettings(workspace) +
     '<section class="card"><h2>Event configuration</h2><div class="table-scroll"><table><tbody>' +
     '<tr><th scope="row">Deployment</th><td>' + (links.hosted ? 'Hosted event' : 'Local judging kit') + '</td></tr>' +
@@ -1167,7 +1166,8 @@ async function vSystem() {
     '</td></tr><tr><th scope="row">Public view key</th><td>' + KEV.esc(links.view_key || '—') + '</td></tr>' : '') +
     '</tbody></table></div>' +
     (links.hosted ? '<p class="small mut">Use People &amp; access to manage Participant and Staff passwords.</p>' :
-    '<p class="small mut">Connect judges to the same private network and open <b>' + KEV.esc(base) + '/judge</b> to choose a station.</p>') + '</section>' +
+    (links.public_url ? '<p class="small mut">Judges open <b>' + KEV.esc(base) + '/judge</b> to choose a station.</p>' :
+    '<p class="small mut">This kit only answers on this computer. To let judges and participants join from their own devices, put an HTTPS proxy in front and set <b>KEVENOS_PUBLIC_URL</b> to its https:// address.</p>')) + '</section>' +
     (workspace.mode === 'rehearsal' ? '' : '<section class="card"><h2>Reset judging data</h2><p class="small mut">Clear score sheets, timers, finals and calibration for a fresh run. The team roster is kept. Download the event backup first.</p>' +
     '<div class="row section-tools"><button class="btn ghost sm" data-export="backup">Download backup</button></div>' +
     '<form id="reset-form" class="form-row"><label class="field">Type RESET to confirm<input type="text" id="rtx" required pattern="RESET" autocomplete="off"></label><button class="btn bad" id="rrs">Reset judging data</button></form></section>');

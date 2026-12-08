@@ -20,10 +20,10 @@ import socket
 import ssl
 import time
 from typing import Any
-from urllib.parse import urlsplit
 import uuid
 
 import event_access
+import public_origin
 
 ENDPOINT = '/api/admin/notifications'
 SHARE_ENDPOINT = '/api/admin/credentials/share'
@@ -32,7 +32,7 @@ ROLE_LABELS = {'guest': 'Guest', 'participant': 'Participant', 'judge': 'Judge',
                'desk': 'Organizer and Scoring Desk', 'organizer':'Organizer','scoring':'Scoring Desk', 'admin': 'Admin', 'registration': 'Registration'}
 SHARE_EXPIRED = 'This password-sharing window is no longer valid. Generate or reset the password and try again.'
 NO_SIGN_IN_ADDRESS = ('Sign-in details cannot be emailed until the event address is set. '
-                      'Set KEVENOS_PUBLIC_URL to a complete https:// or http:// address and restart.')
+                      'Set KEVENOS_PUBLIC_URL to a complete https:// address and restart.')
 SENDER = os.environ.get('KEVENOS_MAIL_SENDER', 'noreply@example.com')
 SMTP_HOST = os.environ.get('KEVENOS_SMTP_HOST', 'smtp.example.com')
 SMTP_SOCKET = '/run/notifications/smtp.sock'
@@ -184,16 +184,12 @@ def _share_message(s: Any, ident: dict, body: dict, grant: dict) -> tuple[str, s
 
 
 def sign_in_url() -> str:
-    """The address recipients open; never a placeholder. Sharing is refused until one is configured."""
-    value = os.environ.get('KEVENOS_PUBLIC_URL', '').strip().rstrip('/')
+    """The https:// address recipients open; never a placeholder. Sharing is refused until one is configured."""
     try:
-        parts = urlsplit(value)
-        usable = (parts.scheme in ('http', 'https') and parts.hostname and parts.port != 0
-                  and not (parts.username or parts.password)
-                  and not re.search(r'[\s?#]', value))
-    except ValueError:          # an invalid port or bracketed host
-        usable = False
-    if not usable:
+        value = public_origin.configured()
+    except ValueError:
+        value = ''
+    if not value:
         raise ValueError(NO_SIGN_IN_ADDRESS)
     return value + '/'
 

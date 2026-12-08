@@ -31,6 +31,8 @@ for line in sys.stdin:
     headers = dict(message.get("headers") or {})
     if not message.get("browser") and message["method"] == "POST":
         headers.setdefault("X-Event-Context", S.WORKSPACE.context)
+    if not hosted:
+        headers.setdefault("Host", "localhost")
     if not hosted and not message.get("nosite"):
         headers["X-Site"] = S.site_token()
     if message.get("token"):

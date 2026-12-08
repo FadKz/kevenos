@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Require HTTPS for every device other than the computer running KevenOS.
+  `KEVENOS_PUBLIC_URL` must be an `https://` address (plain `http://` only for
+  localhost), hosted mode refuses to start without one, and a local kit without
+  one answers only on localhost. Sign-in QR codes no longer use a private-network
+  `http://` address. Venue setups are described in `docs/HTTPS.md`.
+- Count sign-in attempts in the shared database so every instance of a hosted
+  deployment applies the same limit.
+- Add an email address to accounts (set by Admin through the accounts API) and
+  shared storage for one-time sign-in challenges and linked sign-in identities,
+  ahead of passkeys, email sign-in and SSO. Database schema 15.
+
 - Fix a repeated Start on a running judge clock discarding the time already run.
 - Fix sign-in QR codes pointing at a placeholder address when `KEVENOS_PUBLIC_URL`
   is unset: a local desk on a private network address now uses that address, and

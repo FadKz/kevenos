@@ -789,7 +789,7 @@ async function checkWorkspace(info) {
   click(ce, '#nav [data-t="reports"]');
   check('Admin lists all event reports', $$(ce, '#main [data-export]').length === 3);
   click(ce, '#nav [data-t="system"]');
-  check('Admin system has the local network and reset controls', await until(() => $(ce, '#main').textContent.includes('/judge') && !!$(ce, '#rtx')));
+  check('Admin system explains the HTTPS address and has reset controls', await until(() => $(ce, '#main').textContent.includes('KEVENOS_PUBLIC_URL') && !!$(ce, '#rtx')));
   check('Admin has an Event content section', $(ce, '#nav [data-t="content"]').textContent === 'Event content');
   click(ce, '#nav [data-t="content"]');
   check('content form lists fields', await until(() => $$(ce, '#main details').length > 5 && $$(ce, '#main [data-p]').length > 50), $$(ce, '#main details').length);

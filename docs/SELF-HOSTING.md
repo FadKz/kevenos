@@ -9,6 +9,10 @@ leave headroom for the operating system and bursts.
 
 ## Configuration
 
+The Compose file sets `KEVENOS_PUBLIC_URL` to `https://` plus `KEVENOS_DOMAIN`.
+KevenOS refuses to start in hosted mode without an `https://` address; see
+[HTTPS.md](HTTPS.md).
+
 Point public DNS at the host and allow TCP ports 80 and 443 for Caddy's
 certificate management. Supply these settings through your deployment secret
 manager or environment, without committing them:

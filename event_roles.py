@@ -299,8 +299,15 @@ def handle(s,h,path,body=None):
                 protect_quiz_link(s, (aid, source))
                 revoke_sessions(db,source)
                 db.execute('UPDATE account_grants SET account_id=? WHERE account_id=?',(aid,source))
+                db.execute('UPDATE account_identities SET account_id=? WHERE account_id=?',(aid,source))
                 db.execute('UPDATE access_credentials SET active=0,password_box=NULL WHERE account_id=?',(source,))
                 db.execute('UPDATE person_accounts SET active=0,revision=revision+1 WHERE id=?',(source,))
+            elif body.get('action')=='email':
+                email=s.auth_store.normalize_email(body.get('email'))
+                if any(g['role']=='guest' for g in old):raise ValueError('Shared Guest access cannot have an email address.')
+                if email and db.execute("SELECT 1 FROM person_accounts WHERE email=? AND active=1 AND id<>?",(email,aid)).fetchone():
+                    raise ValueError('This email address already belongs to another account.')
+                db.execute('UPDATE person_accounts SET email=? WHERE id=?',(email,aid))
             else:raise ValueError('Choose an account action.')
             db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?',(aid,))
             revoke_sessions(db,aid)
@@ -318,6 +325,7 @@ def handle(s,h,path,body=None):
                 'after':grants(s,aid),'reason':reason,'source_id':body.get('source_id')}))
             h.send(200,{'ok':True,'revision':a['revision']+1,'reauthenticate':aid==ident.get('account_id')})
     except (ValueError,TypeError) as exc:h.send(400,{'error':str(exc)})
+    except database.integrity_errors():h.send(409,{'error':'Another change to these accounts was saved at the same time. Refresh and try again.'})
     return True
 
 

@@ -44,10 +44,15 @@ provider account is linked to an existing KevenOS account, which happens in one 
 2. **By email, on the first sign-in.** If an Admin saved the person's email address on
    their account and the provider vouches for that address, the first sign-in links it:
    - Google: when `email_verified` is true.
-   - Entra: its email claim is not verified, so only for addresses in
-     `KEVENOS_OIDC_ENTRA_DOMAINS`. Without that setting, Entra links from Home only.
+   - Entra: its email claim comes from the editable mail attribute, so only for
+     addresses in `KEVENOS_OIDC_ENTRA_DOMAINS` and only when the token carries the
+     `xms_edov` optional claim set to true (add it under **Token configuration** in the app
+     registration). Without both, Entra links from Home only.
    - Authentik: only with `KEVENOS_OIDC_AUTHENTIK_TRUST_EMAIL=1` and `email_verified`
      true. Turn this on only if your Authentik property mappings verify email.
+
+   - Never for accounts that hold the Admin role or already have a passkey: those people
+     link from Home, under the passkey rule above.
 
 Anyone else is told to ask the event Admin for an invite. A new link sends a notice to the
 account's email address when mail is configured. Links are stored by the provider's
@@ -71,7 +76,8 @@ so they use single sign-on or a passkey. It does not change:
 - participants (QR and password), the shared Guest password and the demo sign-ins;
 - owner recovery (`KEVENOS_ADMIN_RECOVERY`).
 
-The switch only applies while at least one provider is configured, so removing the last
+A refused staff password gets the same answer as a wrong one, so the sign-in page cannot
+be used to test staff passwords. The switch only applies while at least one provider is configured, so removing the last
 provider cannot lock staff out.
 
 ## Security notes
@@ -81,6 +87,7 @@ provider cannot lock staff out.
   is tied to the browser that started it by a short-lived cookie.
 - ID tokens are checked against the provider's published keys, the issuer from
   discovery, the audience (and `azp` with several audiences), expiry, issue time and nonce.
+- Provider endpoints must be https and are used exactly as published: redirects are refused.
 - Provider metadata and keys are cached for an hour; an unknown signing key refreshes
   them at most once a minute.
 - The public demo on Vercel does not offer single sign-on.

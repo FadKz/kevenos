@@ -30,6 +30,7 @@ Admin dashboard when an Admin passkey is required.
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import secrets
@@ -45,6 +46,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 
 import auth_store
+import database
 import event_mail
 import public_origin
 
@@ -68,6 +70,16 @@ _cache_lock = threading.Lock()
 
 class OidcError(Exception):
     """A provider or token problem. The message is for logs, never shown to the person."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Provider endpoints are used exactly as published: a redirect is an error, so a
+    response can never send KevenOS on to another (possibly internal or plain-http) address."""
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
 
 
 def _env(name):
@@ -144,11 +156,11 @@ def _fetch(url, data=None):
     if body is not None:
         request.add_header('Content-Type', 'application/x-www-form-urlencoded')
     try:
-        with urllib.request.urlopen(request, timeout=8) as response:
+        with _opener.open(request, timeout=8) as response:
             raw = response.read(MAX_RESPONSE + 1)
     except urllib.error.HTTPError as error:
         raise OidcError('Provider answered HTTP %s.' % error.code) from None
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
         raise OidcError('Provider could not be reached: %s' % type(error).__name__) from None
     if len(raw) > MAX_RESPONSE:
         raise OidcError('Provider response is too large.')
@@ -237,6 +249,8 @@ def verify(provider, doc, id_token, nonce):
                               nonce={'essential': True, 'value': nonce}).validate(claims)
     except (JoseError, ValueError, TypeError) as error:
         raise OidcError('ID token rejected: %s' % type(error).__name__) from None
+    if not isinstance(claims.get('nonce'), str) or not hmac.compare_digest(claims['nonce'], nonce):
+        raise OidcError('ID token nonce does not match.')
     audience = claims.get('aud')
     audiences = [audience] if isinstance(audience, str) else audience if isinstance(audience, list) else []
     if provider['client_id'] not in audiences or (len(audiences) > 1 and claims.get('azp') != provider['client_id']):
@@ -259,13 +273,19 @@ def subject(provider, claims):
 
 def trusted_email(provider, claims):
     """The email this provider vouches for, normalized, or '' when it must not be used to link."""
-    email = auth_store.normalize_email(claims.get('email'))
+    try:
+        email = auth_store.normalize_email(claims.get('email'))
+    except (ValueError, TypeError, AttributeError):
+        return ''
     if not email:
         return ''
     if provider['id'] == 'google':
         return email if claims.get('email_verified') is True else ''
     if provider['id'] == 'entra':
-        return email if provider['domains'] and email.rsplit('@', 1)[-1] in provider['domains'] else ''
+        # Entra's email comes from the editable mail attribute (guests in the tenant too), so it
+        # counts only with the xms_edov optional claim (domain owner verified the address) and
+        # inside the configured domains.
+        return email if provider['domains'] and email.rsplit('@', 1)[-1] in provider['domains'] and claims.get('xms_edov') is True else ''
     if provider['id'] == 'authentik':
         return email if provider.get('trust_email') and claims.get('email_verified') is True else ''
     return ''
@@ -414,10 +434,15 @@ def callback(s, h, q):
         s.audit('account', 'oidc-failed', json.dumps({'provider': provider['id'], 'error': str(error)}))
         _done(h, back + '?sso=failed'); return
     issuer, key = subject(provider, claims)
-    if flow['intent'] == 'link':
-        _finish_link(s, h, db, provider, flow, issuer, key, claims)
-    else:
-        _finish_signin(s, h, db, provider, issuer, key, claims)
+    try:
+        if flow['intent'] == 'link':
+            _finish_link(s, h, db, provider, flow, issuer, key, claims)
+        else:
+            _finish_signin(s, h, db, provider, issuer, key, claims)
+    except (ValueError, *database.integrity_errors()) as error:
+        # For example another instance linked the same identity a moment earlier.
+        s.audit('account', 'oidc-failed', json.dumps({'provider': provider['id'], 'error': type(error).__name__}))
+        _done(h, back + ('?sso=taken' if flow['intent'] == 'link' else '?sso=failed'))
 
 
 def _finish_link(s, h, db, provider, flow, issuer, key, claims):
@@ -439,6 +464,14 @@ def _finish_link(s, h, db, provider, flow, issuer, key, claims):
     _done(h, '/home?sso=' + outcome)
 
 
+def _auto_link_allowed(db, account_id):
+    """Linking by email on a first sign-in is for accounts without stronger protection. An account
+    with a passkey or the Admin role links from Home, under the passkey rules (_may_link)."""
+    return not db.execute("""SELECT 1 FROM account_identities WHERE account_id=? AND kind='passkey'
+                             UNION SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'""",
+                          (account_id, account_id)).fetchone()
+
+
 def _finish_signin(s, h, db, provider, issuer, key, claims):
     access = s.event_access
     links = s.account_links
@@ -450,7 +483,8 @@ def _finish_signin(s, h, db, provider, issuer, key, claims):
         if not identity:
             email = trusted_email(provider, claims)
             account = db.execute('SELECT * FROM person_accounts WHERE email=? AND active=1', (email,)).fetchone() if email else None
-            if account and not db.execute("SELECT 1 FROM account_identities WHERE kind='oidc' AND issuer=? AND subject=?", (issuer, key)).fetchone():
+            if account and _auto_link_allowed(db, account['id']) and not db.execute(
+                    "SELECT 1 FROM account_identities WHERE kind='oidc' AND issuer=? AND subject=?", (issuer, key)).fetchone():
                 roles = links._roles(s, account['id'])
                 if roles and 'guest' not in roles:
                     auth_store.add_identity(db, account['id'], 'oidc', issuer, key, _label(claims), {'provider': provider['id']})

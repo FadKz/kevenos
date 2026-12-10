@@ -711,10 +711,10 @@ def handle_post(s,h,path,b):
         seed_guest(s)
         with s.LOCK,auth_db(s):
             c=auth_db(s).execute('SELECT * FROM access_credentials WHERE lookup=? AND active=1',(lookup(s,pw),)).fetchone()
-            role=cid=label=None; station=0; blocked=False
+            role=cid=label=None; station=0
             matched = c and bool(event_roles.grants(s,c['account_id'])) and (requested is None or c['role']==requested or c['role']=='admin') and s.match_secret(password_hash(pw,c['password_hash'].split(':',1)[0]),c['password_hash'])
             if matched and s.oidc.staff_blocked(s, c):
-                blocked = True
+                pass
             elif matched:
                 role,cid,label=c['role'],c['id'],c['label']
                 station=c['station']
@@ -732,7 +732,8 @@ def handle_post(s,h,path,b):
                 token,ttl=mint_session(s,role,cid,label,station)
         if not role:
             s.throttled(ip,True)
-            h.send(403,{'error':s.oidc.SSO_REQUIRED if blocked else 'That password did not match. Check it and try again.'}); return True
+            # In SSO-required mode the answer is the same whether or not a staff password matched.
+            h.send(403,{'error':'That password did not match. Check it and try again.'+(' '+s.oidc.SSO_REQUIRED if s.oidc.sso_required() else '')}); return True
         h._activity_identity={'role':role,'credential_id':cid,'label':label}
         signed=root_session(s,{'Cookie':'pp_access='+token})
         result=session_info(signed)|{'ok':True}

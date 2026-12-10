@@ -100,10 +100,8 @@ class Oidc(unittest.TestCase):
         base.update(changes)
         return {k: v for k, v in base.items() if v is not None}
 
-    def finish(self, query, browser, claims, cookie='', code='code-1', token=None):
+    def finish(self, query, browser, claims, cookie='', code='code-1'):
         self.idp.codes[code] = claims
-        if token:
-            self.idp.codes[code] = claims
         jar = '; '.join(c for c in (cookie, browser) if c)
         status, data, headers = access.request('GET', oidc.CALLBACK + '?state=' + query['state'] + '&code=' + code, None, jar, auto_context=False)
         self.assertEqual(status, 303, data)
@@ -150,14 +148,16 @@ class Oidc(unittest.TestCase):
     def test_entra_needs_its_tenant_and_links_only_allowed_domains(self):
         issued, _ = self.person([{'role': 'scoring'}])
         self.set_email(issued, 'scorer@example.com')
-        self.assertEqual(self.sign_in('entra', tid='99999999-2222-3333-4444-555555555555', email='scorer@example.com'), ('/?sso=failed', None))
-        location, cookie = self.sign_in('entra', email='scorer@example.com')
+        self.assertEqual(self.sign_in('entra', tid='99999999-2222-3333-4444-555555555555', email='scorer@example.com', xms_edov=True), ('/?sso=failed', None))
+        # Without the domain-owner-verified claim the editable mail attribute is not trusted.
+        self.assertEqual(self.sign_in('entra', email='scorer@example.com'), ('/?sso=not-linked', None))
+        location, cookie = self.sign_in('entra', email='scorer@example.com', xms_edov=True)
         self.assertEqual(location, '/home')
         row = S.AUTH_DB.execute("SELECT issuer,subject FROM account_identities WHERE kind='oidc'").fetchone()
         self.assertEqual((row['issuer'], row['subject']), (ISSUERS['entra'], TENANT + ':object-1'))
         other, _ = self.person([{'role': 'registration'}])
         self.set_email(other, 'desk@elsewhere.org')
-        self.assertEqual(self.sign_in('entra', oid='object-2', email='desk@elsewhere.org'), ('/?sso=not-linked', None))
+        self.assertEqual(self.sign_in('entra', oid='object-2', email='desk@elsewhere.org', xms_edov=True), ('/?sso=not-linked', None))
 
     def test_bad_tokens_are_refused(self):
         issued, _ = self.person([{'role': 'organizer'}])
@@ -223,10 +223,11 @@ class Oidc(unittest.TestCase):
         self.assertFalse(S.AUTH_DB.execute("SELECT 1 FROM account_identities WHERE kind='oidc'").fetchone())
 
     def test_sso_sessions_do_not_open_admin_when_a_passkey_is_required(self):
-        issued, _ = self.person([{'role': 'admin'}])
-        self.set_email(issued, 'admin@example.com')
+        issued, password_session = self.person([{'role': 'admin'}])
+        query, browser = self.begin('google', password_session, link=True)
+        self.assertEqual(self.finish(query, browser, self.claims('google', query, sub='admin-1'), cookie=password_session)[0], '/home?sso=linked')
         with patch.dict(os.environ, {'KEVENOS_ADMIN_PASSKEY_REQUIRED': '1'}):
-            _, cookie = self.sign_in('google', email='admin@example.com', email_verified=True)
+            _, cookie = self.sign_in('google', sub='admin-1')
             me = self.me(cookie)
             self.assertTrue(me['passkey_required'])
             self.assertNotIn('admin', [d['role'] for d in me['dashboards']])
@@ -238,6 +239,9 @@ class Oidc(unittest.TestCase):
         participant = self.issue('participant', pair=1, member=1)
         with patch.dict(os.environ, {'KEVENOS_SSO_REQUIRED': '1'}):
             data, _ = self.request('POST', '/api/access/login', {'password': issued['password']}, status=403)
+            wrong, _ = self.request('POST', '/api/access/login', {'password': 'Not-the-password-1'}, status=403)
+            # The same answer whether or not the staff password matched.
+            self.assertEqual(data, wrong)
             self.assertIn('single sign-on', data['error'])
             self.login('participant', participant['password'])
             self.sent.clear()
@@ -248,6 +252,28 @@ class Oidc(unittest.TestCase):
             with patch.dict(os.environ, {'KEVENOS_OIDC_GOOGLE_CLIENT_ID': '', 'KEVENOS_OIDC_ENTRA_CLIENT_ID': '',
                                          'KEVENOS_OIDC_AUTHENTIK_CLIENT_ID': ''}):
                 self.login('desk', issued['password'])
+
+    def test_odd_email_claims_never_break_the_callback(self):
+        for email in ('jörg@example.com', 'no-at-sign', 12, ['a@example.com']):
+            self.assertEqual(self.sign_in('google', sub='odd', email=email, email_verified=True), ('/?sso=not-linked', None), email)
+
+    def test_email_never_links_accounts_with_a_passkey_or_admin_role(self):
+        admin, _ = self.person([{'role': 'admin'}])
+        self.set_email(admin, 'admin@example.com')
+        self.assertEqual(self.sign_in('google', sub='a', email='admin@example.com', email_verified=True), ('/?sso=not-linked', None))
+        staff, _ = self.person([{'role': 'organizer'}])
+        self.set_email(staff, 'staff@example.com')  # an Admin change signs the person out
+        self.add(self.login('desk', staff['password']), links.pk.Authenticator())
+        self.assertEqual(self.sign_in('google', sub='b', email='staff@example.com', email_verified=True), ('/?sso=not-linked', None))
+        # Linking from Home on that account now needs a passkey session.
+        password_session = self.login('desk', staff['password'])
+        self.call('POST', oidc.LINK, {'provider': 'google'}, password_session, dashboard='home', status=403)
+
+    def test_nonce_must_be_the_exact_string(self):
+        query, browser = self.begin('google')
+        claims = self.claims('google', query)
+        claims['nonce'] = [query['nonce']]
+        self.assertEqual(self.finish(query, browser, claims), ('/?sso=failed', None))
 
     def test_guest_and_profile_sessions_cannot_link(self):
         guest = self.login('guest', S.CFG['guest_password'])

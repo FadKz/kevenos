@@ -338,7 +338,8 @@ def apply(s, plan_digest, confirm, operation_id, actor, guest_policy='revoke'):
                 db.execute('DELETE FROM account_identities WHERE account_id=?', (account_id,))
             for g in judges:
                 db.execute("INSERT INTO account_grants(account_id,role,dataset,station,pair,member,subject) VALUES(?,'judge','live',?,0,0,'') ON CONFLICT(account_id,role,dataset) DO UPDATE SET station=excluded.station,pair=0,member=0,subject=''", (g['account_id'],g['station']))
-            db.execute("DELETE FROM kv WHERE k NOT IN ('schema_version')")
+            # Admin setup state survives, so a used recovery value never works again.
+            db.execute("DELETE FROM kv WHERE k NOT IN ('schema_version','auth_setup_complete','auth_recovery_digest')")
             quiz = event_quiz.empty_quiz()
             old_quiz = _get(c.rehearsal, event_quiz.KEY, {})
             quiz.update(enabled=True, edits=deepcopy(old_quiz.get('edits', {})), prize=old_quiz.get('prize', ''))

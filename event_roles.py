@@ -71,7 +71,8 @@ def enrich(s,out,c):
     if not account or out.get('account_revision',0) not in (0,account['revision']): return None
     out.update(account_id=aid,account_label=account['label'],account_revision=account['revision'],
                grants=grants(s,aid,out.get('assurance','password')))
-    if s.hosted() and auth_store.admin_passkey_required() and out.get('assurance')!='passkey' and any(g['role']=='admin' for g in out['grants']):
+    # A setup link only ever leads to adding a passkey, whatever the setting.
+    if s.hosted() and (auth_store.admin_passkey_required() or out.get('assurance')=='setup') and out.get('assurance')!='passkey' and any(g['role']=='admin' for g in out['grants']):
         # Admin needs a passkey sign-in. Other roles of the account stay available.
         out['grants']=[g for g in out['grants'] if g['role']!='admin']
         out['passkey_required']=True

@@ -233,8 +233,9 @@ class Passkeys(base.unittest.TestCase):
         self.call('GET', '/api/admin/credentials', cookie=signed, dashboard='admin')
         data, _ = self.call('POST', '/api/access/passkeys/manage', {'action': 'remove', 'id': added['id']}, signed, status=400)
         self.assertIn('Admin', data['error'])
-        # Owner recovery stays available until phase 5 replaces it.
-        self.call('GET', '/api/admin/credentials', cookie=self.admin)
+        # Once an Admin has a passkey, the owner password sign-in is retired in hosted mode.
+        self.call('GET', '/api/admin/credentials', cookie=self.admin, status=401)
+        self.request('POST', '/api/access/login', {'password': S.CFG['password']}, status=403)
 
     def test_admin_keeps_password_access_while_the_requirement_is_off(self):
         issued, cookie = self.person([{'role': 'admin'}])

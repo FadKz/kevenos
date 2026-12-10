@@ -25,6 +25,7 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, Authentica
                                       UserVerificationRequirement)
 
 import account_links
+import admin_setup
 import auth_store
 import public_origin
 
@@ -110,7 +111,9 @@ def _may_change(s, parent, rp_id):
     # their passkeys first (Remove all passkeys), then any sign-in can add a new one.
     if _any_passkey(s, parent['account_id']) and parent.get('assurance') != 'passkey':
         holds_admin = _db(s).execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (parent['account_id'],)).fetchone()
-        if parent.get('assurance') not in ('email', 'invite') or holds_admin:
+        if parent.get('assurance') == 'setup':
+            pass  # A setup or recovery link from the server operator may add one to any account.
+        elif parent.get('assurance') not in ('email', 'invite') or holds_admin:
             raise PermissionError('Sign in with one of your passkeys to change them.' + (
                 ' If you lost them, ask another Admin to remove your passkeys.' if holds_admin else ''))
 
@@ -210,8 +213,9 @@ def register(s, h, body, rp):
             'backed_up': bool(verified.credential_backed_up), 'aaguid': str(verified.aaguid)})
         # Creating a passkey with user verification in this browser proves it from now on.
         # Participant QR sessions keep their narrow scope.
-        if parent.get('assurance') in ('password', 'email', 'invite'):
+        if parent.get('assurance') in ('password', 'email', 'invite', 'setup'):
             db.execute("UPDATE role_sessions SET assurance='passkey' WHERE digest=?", (parent['digest'],))
+        admin_setup.passkey_saved(s, db, parent['account_id'], parent.get('assurance'))
         s.audit('account', 'passkey-added', json.dumps({'account_id': parent['account_id'], 'identity': identity}))
     h._activity_action = 'passkey-added'
     account_links.notify_passkey_added(s, parent['account_id'], label, parent.get('assurance'), replaced)

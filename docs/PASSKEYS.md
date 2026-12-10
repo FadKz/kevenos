@@ -35,18 +35,19 @@ dashboard straight away can reach the list at `/home#passkeys`.
   in People and access (accounts API action `reset-passkeys`). This also signs the
   person out.
 - Linking two accounts removes the passkeys of the retired source account.
-- The owner recovery sign-in (`KEVENOS_PASSWORD`) and the shared Guest access
+- The owner sign-in (`KEVENOS_PASSWORD`) and the shared Guest access
   cannot hold passkeys.
 
 ## Requiring passkeys for Admin
 
 Set `KEVENOS_ADMIN_PASSKEY_REQUIRED=1` to make the Admin dashboard available only
-to passkey sessions. A password session of an Admin then sees Home with its other
+to passkey sessions. It is on by default when `KEVENOS_ADMIN_EMAIL` names the first
+Admin (see `docs/ADMIN-SETUP.md`); set it to `0` to opt out. A password session of an Admin then sees Home with its other
 dashboards and a prompt to add or use a passkey. Adding the first passkey upgrades
 that browser's session, so an Admin without a passkey enrols from a password
 sign-in. The last passkey of an Admin account cannot be removed.
 
-Turn this on once every Admin has added a passkey. Until the first-Admin setup
-link and recovery switch arrive in a later release, the owner recovery sign-in is
-not affected by this setting, and an Admin account without any passkey can still
-enrol one with its password.
+Turn this on once every Admin has added a passkey. An Admin account without any
+passkey can still enrol one with its password. Once any Admin has a passkey, the
+`KEVENOS_PASSWORD` owner sign-in stops working in hosted mode; recovery then uses
+`KEVENOS_ADMIN_RECOVERY` (`docs/ADMIN-SETUP.md`).

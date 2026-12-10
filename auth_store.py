@@ -221,12 +221,20 @@ def remove_identities(db, account_id):
 
 
 def admin_passkey_required():
-    """KEVENOS_ADMIN_PASSKEY_REQUIRED=1: the Admin dashboard needs a passkey session."""
-    return os.environ.get('KEVENOS_ADMIN_PASSKEY_REQUIRED') == '1'
+    """The Admin dashboard needs a passkey session.
+
+    KEVENOS_ADMIN_PASSKEY_REQUIRED=1 or 0 decides. Unset, it is on for installs that
+    name their first Admin with KEVENOS_ADMIN_EMAIL, and off for older installs.
+    """
+    value = os.environ.get('KEVENOS_ADMIN_PASSKEY_REQUIRED', '')
+    if value in ('0', '1'):
+        return value == '1'
+    return bool(os.environ.get('KEVENOS_ADMIN_EMAIL', '').strip())
 
 
 # Requests that establish an identity. They skip the workspace-context and
 # signed-in identity guards, like password sign-in.
 SIGN_IN_PATHS = ('/api/access/passkeys/login/options', '/api/access/passkeys/login',
                  '/api/access/invite/peek', '/api/access/invite/accept',
-                 '/api/access/email/start', '/api/access/email/verify')
+                 '/api/access/email/start', '/api/access/email/verify',
+                 '/api/access/setup/peek', '/api/access/setup/start')

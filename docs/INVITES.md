@@ -17,8 +17,11 @@ In **Admin > People and access**, open a person with a staff or judge role and p
   so it is not sent to the server when the page loads and never reaches access logs.
 - Accepting signs the person in and opens Home, where they can add a passkey. They
   can also set their own password (12 or more characters) as a fallback. A password
-  set this way is stored only as a hash, replaces their previous password and signs
-  out their other sessions.
+  set this way is stored only as a hash (Admin cannot reveal it), replaces their
+  previous password and signs out their other sessions. If the chosen password is
+  refused, the invite is used up and Admin sends a new one.
+- An Admin who already has a passkey can only be invited by email, so the inviting
+  Admin never holds a sign-in link for another Admin's account.
 - Participants keep using their QR code and password. Guest access cannot be invited.
 
 ## Email sign-in
@@ -42,6 +45,12 @@ Sessions from an invite or an email code count like password sessions:
 - Unlike a password, they can add a passkey even when the account already has one. This
   is how a person replaces a lost device. When that happens, the account's email address
   receives a notice.
+- Accounts with the Admin role are the exception: once they have a passkey, an email
+  code or invite cannot add another, so access to an Admin's mailbox is not enough to
+  open Admin. Another Admin uses **Remove all passkeys**, then the person signs in and
+  adds a new one.
+- System mail shares the mail limits with Admin messages (100 a day), and the
+  per-address limit can delay a person's email sign-in by up to 15 minutes.
 
 Invite and sign-in emails appear in Admin's delivery history with the sender
 `system`. Their content (codes and links) is never stored.

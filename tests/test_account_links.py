@@ -89,10 +89,40 @@ class AccountLinks(base.unittest.TestCase):
         data, _ = self.anonymous('/api/access/invite/accept', {'token': token, 'password': 'short'}, status=400)
         self.assertIn('12', data['error'])
         self.anonymous('/api/access/invite/accept', {'token': token, 'password': 'Synthetic chosen 42'})
-        row = S.AUTH_DB.execute('SELECT password_box FROM access_credentials WHERE id=?', (issued['credential']['id'],)).fetchone()
-        self.assertIsNone(row['password_box'])
         self.request('POST', '/api/access/login', {'password': issued['password']}, status=403)
         self.login('desk', 'Synthetic chosen 42')
+        # Signing in with a chosen password never seals it for Admin to reveal.
+        row = S.AUTH_DB.execute('SELECT * FROM access_credentials WHERE id=?', (issued['credential']['id'],)).fetchone()
+        self.assertEqual(bytes(row['password_box']), b'')
+        with self.assertRaisesRegex(ValueError, 'chose their own password'):
+            S.event_access.reveal_password(S, row)
+
+    def test_a_refused_password_uses_up_the_invite(self):
+        issued, _ = self.person([{'role': 'registration'}])
+        other, _ = self.person([{'role': 'judge', 'station': 1}])
+        for clash in (S.CFG['password'], other['password']):
+            invite, _ = self.call('POST', '/api/admin/accounts/invite', {'id': issued['credential']['id']})
+            token = self.secret(invite['url'], 'invite')[0]
+            self.anonymous('/api/access/invite/accept', {'token': token, 'password': clash if len(clash) >= 12 else clash + 'x' * 12}, status=400 if len(clash) >= 12 else 403)
+            self.anonymous('/api/access/invite/accept', {'token': token}, status=403)
+        # Without a valid invite, a guess at the owner password reveals nothing.
+        data, _ = self.anonymous('/api/access/invite/accept', {'token': 'x' * 43, 'password': S.CFG['password'] + 'x' * 12}, status=403)
+        self.assertNotIn('password', data['error'].lower())
+
+    def test_admins_with_passkeys_get_emailed_invites_only_and_cannot_replace_by_email(self):
+        issued, cookie = self.person([{'role': 'admin'}])
+        self.add(cookie, pk.Authenticator())
+        aid = issued['credential']['id']
+        data, _ = self.call('POST', '/api/admin/accounts/invite', {'id': aid}, status=400)
+        self.assertIn('Email the invite', data['error'])
+        self.set_email(issued, 'admin@example.com')
+        self.call('POST', '/api/admin/accounts/invite', {'id': aid, 'send': True})
+        token = self.secret(re.search(r'https://\S+', self.sent[-1][2]).group(0), 'invite')[0]
+        _, invited = self.anonymous('/api/access/invite/accept', {'token': token})
+        data, _ = self.call('POST', '/api/access/passkeys/register/options', {}, invited, status=403)
+        self.assertIn('another Admin', data['error'])
+        self.call('POST', '/api/admin/accounts', {'action': 'reset-passkeys', 'id': aid, 'revision': self.revision(aid), 'reason': 'Lost phone'})
+        self.add(self.login('desk', issued['password']), pk.Authenticator())
 
     def test_invites_are_emailed_when_mail_and_an_address_exist(self):
         issued, _ = self.person([{'role': 'organizer'}])
@@ -191,7 +221,9 @@ class AccountLinks(base.unittest.TestCase):
         started = self.start_email('judge@example.com')
         code = re.search(r'code is: (\d{6})', self.sent[-1][2]).group(1)
         _, email_session = self.anonymous('/api/access/email/verify', {'flow': started['flow'], 'code': code})
+        before = len(self.sent)
         self.add(email_session, pk.Authenticator(), label='New phone')
+        self.assertEqual(len(self.sent), before + 1)
         to, subject, body = self.sent[-1]
         self.assertEqual((to, subject), ('judge@example.com', 'A passkey was added to your KevenOS account'))
         self.assertIn('New phone', body)

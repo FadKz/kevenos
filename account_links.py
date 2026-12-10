@@ -146,6 +146,10 @@ def create_invite(s, h, body):
         if not credential:
             raise ValueError('This account has no active sign-in record. Create a Staff password for it first.')
         email = account['email'] or ''
+        if 'admin' in roles and body.get('send') is not True and db.execute(
+                "SELECT 1 FROM account_identities WHERE account_id=? AND kind='passkey'", (aid,)).fetchone():
+            # Otherwise the inviting Admin would hold a sign-in link for another Admin's account.
+            raise ValueError('This Admin already has a passkey. Email the invite to their address instead of sharing a link.')
         if body.get('send') is True and not email:
             raise ValueError('Add an email address to this person first, or share the link yourself.')
         auth_store.revoke_challenges(db, 'invite', aid)
@@ -204,33 +208,37 @@ def accept_invite(s, h, body):
     password = body.get('password')
     if password is not None and (not isinstance(password, str) or not 12 <= len(password) <= 128 or password.strip() != password):
         raise ValueError('Choose a password of 12 to 128 characters, without spaces at the start or end.')
-    if password is not None and s.match_secret(password, s.CFG['password']):
-        raise ValueError('Choose a different password.')
     ip, _ = s.event_access.client_location(s, h)
     if s.throttled(ip):
         h.send(429, {'error': 'Too many tries. Wait a minute.'}); return
     access = s.event_access
     db = _db(s)
-    result = None
+    result = clash = None
     with s.LOCK, db:
         aid = _invite(s, db, body['token'])
         account, credential = _account(s, db, aid) if aid else (None, None)
         if credential and _roles(s, aid) and auth_store.consume_challenge(s, db, 'invite', body['token'], subject=aid):
-            if password is not None:
-                if db.execute('SELECT 1 FROM access_credentials WHERE lookup=? AND id<>?', (access.lookup(s, password), credential['id'])).fetchone():
-                    raise ValueError('Choose a different password.')
-                # A password the person chose is never stored reversibly.
-                db.execute('UPDATE access_credentials SET lookup=?,password_hash=?,password_box=NULL,revision=revision+1 WHERE id=?',
-                           (access.lookup(s, password), access.password_hash(password), credential['id']))
-                access.event_roles.revoke_sessions(db, aid)
-                db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?', (aid,))
-                credential = db.execute('SELECT * FROM access_credentials WHERE id=?', (credential['id'],)).fetchone()
-            token, ttl = _sign_in(s, h, db, credential, 'invite')
-            s.audit('account', 'invite-accepted', json.dumps({'account_id': aid, 'password_set': password is not None}))
-            result = token, ttl, credential
+            # The invite is used up even when the password is refused, so it cannot be used
+            # to test whether a password belongs to the owner or to another account.
+            clash = password is not None and bool(s.match_secret(password, s.CFG['password']) or db.execute(
+                'SELECT 1 FROM access_credentials WHERE lookup=? AND id<>?', (access.lookup(s, password), credential['id'])).fetchone())
+            if clash:
+                s.audit('account', 'invite-password-refused', json.dumps({'account_id': aid}))
+            else:
+                if password is not None:
+                    # A password the person chose is never stored reversibly (event_access.SELF_CHOSEN_BOX).
+                    db.execute('UPDATE access_credentials SET lookup=?,password_hash=?,password_box=?,revision=revision+1 WHERE id=?',
+                               (access.lookup(s, password), access.password_hash(password), access.SELF_CHOSEN_BOX, credential['id']))
+                    access.event_roles.revoke_sessions(db, aid)
+                    db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?', (aid,))
+                    credential = db.execute('SELECT * FROM access_credentials WHERE id=?', (credential['id'],)).fetchone()
+                token, ttl = _sign_in(s, h, db, credential, 'invite')
+                s.audit('account', 'invite-accepted', json.dumps({'account_id': aid, 'password_set': password is not None}))
+                result = token, ttl, credential
     if not result:
         s.throttled(ip, True)
-        h.send(403, {'error': INVITE_INVALID}); return
+        h.send(400 if clash else 403, {'error': 'That password cannot be used. This invite is now used up: ask the event Admin for a new one.'
+                                       if clash else INVITE_INVALID}); return
     _signed_in_response(s, h, *result, 'invite-signin')
 
 
@@ -301,16 +309,17 @@ def email_verify(s, h, body):
 
 # ---- notices -------------------------------------------------------------
 
-def notify_passkey_added(s, account_id, label, assurance):
-    """Tell the account's address when a passkey was added through an email link or invite."""
-    if assurance not in ('email', 'invite') or not mail_available():
+def notify_passkey_added(s, account_id, label, assurance, replaced):
+    """Tell the account's address when a passkey was added to an account that already had one,
+    through an email code or an invite. Sent in the background."""
+    if assurance not in ('email', 'invite') or not replaced or not mail_available():
         return
     db = _db(s)
     with s.LOCK:
         row = db.execute('SELECT email FROM person_accounts WHERE id=? AND active=1', (account_id,)).fetchone()
     if not row or not row['email']:
         return
-    event_mail.send_system(s, row['email'], 'A passkey was added to your KevenOS account', '\n'.join([
+    threading.Thread(target=event_mail.send_system, daemon=True, args=(s, row['email'], 'A passkey was added to your KevenOS account', '\n'.join([
         'KevenOS account notice', '', 'A passkey named "' + label + '" was added to your account after signing in with ' +
         ('an email code.' if assurance == 'email' else 'an invite link.'), '',
-        'If this was not you, tell the event Admin now so they can remove it.']))
+        'If this was not you, tell the event Admin now so they can remove it.']))).start()

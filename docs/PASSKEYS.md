@@ -28,7 +28,8 @@ dashboard straight away can reach the list at `/home#passkeys`.
 - Once an account has a passkey, a password sign-in can no longer add, rename or
   remove passkeys, so someone who learns the password cannot replace them. A
   passkey sign-in can, and so can an invite or email code sign-in (to replace a lost
-  device; the account's email address is told). See `docs/INVITES.md`.
+  device; the account's email address is told), except on Admin accounts. See
+  `docs/INVITES.md`.
 - Up to ten passkeys per account.
 - Admin can remove every passkey of an account (lost device, changed address)
   in People and access (accounts API action `reset-passkeys`). This also signs the

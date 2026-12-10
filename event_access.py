@@ -111,8 +111,15 @@ def seal_password(s, password, cid, revision, dataset):
     return nonce + password_cipher(s).encrypt(nonce, password.encode(), password_context(cid, revision, dataset))
 
 
+# password_box is empty (not NULL) when the person chose the password: never sealed, never shown.
+SELF_CHOSEN_BOX = b''
+SELF_CHOSEN = 'This person chose their own password, so it cannot be shown. Reset it or send an invite instead.'
+
+
 def reveal_password(s, credential):
     box = credential['password_box']
+    if box is not None and len(box) == 0:
+        raise ValueError(SELF_CHOSEN)
     if box is None:
         raise ValueError('This password predates password reveal. Ask the account holder to sign in once with their current password.')
     try:
@@ -656,7 +663,7 @@ def handle_post(s,h,path,b):
                 role,cid,label=c['role'],c['id'],c['label']
                 station=c['station']
                 if role:
-                    box = c['password_box'] or seal_password(s, pw, cid, c['revision'], c['dataset'])
+                    box = c['password_box'] if c['password_box'] is not None else seal_password(s, pw, cid, c['revision'], c['dataset'])
                     auth_db(s).execute('UPDATE access_credentials SET last_used=?,password_box=? WHERE id=?',(time.time(),box,cid))
             elif s.match_secret(pw,s.CFG['password']):
                 role,cid,label='admin','owner-recovery','Owner'

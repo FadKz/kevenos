@@ -179,10 +179,14 @@ async function checkHostedStaff(info) {
   check('Staff creation requires explicit roles', /Choose at least one/.test($(admin, '#staff-form-error').textContent));
   click(admin, '#staff-access-form [name="role"][value="organizer"]');
   submit(admin, '#staff-access-form');
-  check('Admin can issue an Organizer password', await waitIssue(1) && $(admin, '#issue-rows').textContent.includes('Example Operator'));
-  const deskPassword = $(admin, '.issue-password')?.value;
-  await closeIssue();
+  check('Creating staff shows an invite link, never a password', await until(() => /^https:\/\/event\.example\.com\/welcome#invite=/.test($(admin, '#staff-invite-result .kevenos-invite-url')?.value || '')) &&
+    $(admin, '#staff-invite-result').textContent.includes('Example Operator') && !$(admin, '#issue-dialog').open && !$(admin, '[data-staff-action="reveal"]'));
+  check('Staff rows offer Invite and Clear password', !!$(admin, '[data-staff-invite]') && [...admin.window.document.querySelectorAll('[data-staff-action="reset"]')].every(b => b.textContent === 'Clear password'));
+  const inviteToken = $(admin, '#staff-invite-result .kevenos-invite-url').value.split('#invite=')[1];
+  const deskPassword = 'Example operator chosen 1';
   const deskJar = new CookieJar();
+  const accepted = await hosted('POST', '/api/access/invite/accept', {token: inviteToken, password: deskPassword}, deskJar);
+  check('the invite lets the Organizer choose a password', accepted.code === 200, JSON.stringify(accepted.body));
   const deskLogin = await hosted('POST', '/api/access/login', {password: deskPassword}, deskJar);
   check('issued Organizer password opens Home with Event Operations', deskLogin.code === 200 && deskLogin.body.next === '/home' && deskLogin.body.dashboards.map(view=>view.url).join(',') === '/organizer');
   const deskDom = await load('desk.html', '/organizer', {}, deskJar);
@@ -216,13 +220,17 @@ async function checkHostedStaff(info) {
   const staffRow = () => $$(admin, '#staff-table tr').find(row => row.textContent.includes('Example Operator'));
   await until(() => !!staffRow());
   click(admin, staffRow().querySelector('[data-staff-action="reset"]'));
-  check('Admin can reset an Organizer password and gets a new value', await waitIssue(1) && $(admin, '.issue-password').value !== deskPassword);
-  const resetPassword = $(admin, '.issue-password')?.value;
-  await closeIssue();
+  check('Admin can clear an Organizer password without seeing a new one', await until(() => /Password cleared/.test($(admin, '#section-status')?.textContent || '')) && !$(admin, '#issue-dialog').open);
+  const resetPassword = deskPassword;
   const organizerHeaders = {headers:{'X-Dashboard':'organizer'}};
-  check('reset Organizer session is rejected by the API', (await hosted('GET', '/api/desk/state', undefined, deskJar, organizerHeaders)).code === 401);
+  check('cleared Organizer session is rejected by the API', (await hosted('GET', '/api/desk/state', undefined, deskJar, organizerHeaders)).code === 401);
   await deskDom.window.close();
-  check('reset password permits a new Organizer session', (await hosted('POST', '/api/access/login', {password: resetPassword}, deskJar)).code === 200);
+  check('the cleared password no longer signs in', (await hosted('POST', '/api/access/login', {password: deskPassword}, deskJar)).code === 403);
+  await until(() => !!staffRow());
+  click(admin, staffRow().querySelector('[data-staff-invite]'));
+  check('Invite makes a new one-time link for the person', await until(() => /welcome#invite=/.test($(admin, '#staff-invite-result .kevenos-invite-url')?.value || '')));
+  const again = $(admin, '#staff-invite-result .kevenos-invite-url').value.split('#invite=')[1];
+  check('the new invite permits a new Organizer session', (await hosted('POST', '/api/access/invite/accept', {token: again}, deskJar)).code === 200);
   await until(() => !!staffRow());
   click(admin, staffRow().querySelector('[data-staff-action="revoke"]'));
   check('Admin can revoke the Organizer credential', await until(() => /Revoked/.test(staffRow().textContent)) && (await hosted('GET', '/api/desk/state', undefined, deskJar, organizerHeaders)).code === 401);
@@ -235,11 +243,10 @@ async function checkHostedStaff(info) {
   check('Judge role requires an assigned station', !$(admin, '#staff-access-form [name="station"]').validity.valid);
   $(admin, '#staff-access-form [name="station"]').value = '1';
   submit(admin, '#staff-access-form');
-  check('Admin creates a managed Judge password', await waitIssue(1) && $(admin, '#main').textContent.includes('Example Judge'));
+  check('Admin creates a managed Judge account with an invite', await until(() => /welcome#invite=/.test($(admin, '#staff-invite-result .kevenos-invite-url')?.value || '')) && $(admin, '#main').textContent.includes('Example Judge'));
   const staffJar = new CookieJar();
-  const staffLogin = await hosted('POST', '/api/access/login', {password: $(admin, '.issue-password')?.value}, staffJar);
-  check('Judge password assigns its station dashboard', staffLogin.code === 200 && staffLogin.body.dashboards.map(view=>view.url).join(',') === '/judge/1');
-  await closeIssue();
+  const staffLogin = await hosted('POST', '/api/access/invite/accept', {token: $(admin, '#staff-invite-result .kevenos-invite-url').value.split('#invite=')[1]}, staffJar);
+  check('Judge invite assigns its station dashboard', staffLogin.code === 200 && staffLogin.body.dashboards.map(view=>view.url).join(',') === '/judge/1');
 
   click(admin, '#nav [data-t="activity"]');
   check('visitor activity lists navigation and credential changes', await until(() => $(admin, '#activity-table').textContent.includes('Password revoked') && $(admin, '#activity-table').textContent.includes('Opened Live View')));
@@ -565,8 +572,10 @@ async function checkWorkspace(info) {
   check('Rehearsal shared staff roles require explicit confirmation', !$(rehearsal, '#staff-shared-confirm').hidden && !staffForm.elements.confirm_shared_roles.validity.valid);
   staffForm.elements.confirm_shared_roles.click();
   submit(rehearsal, '#staff-access-form');
-  check('Staff issuance shows every assigned role', await until(() => $(rehearsal, '#issue-dialog').open) && /Judge/.test($(rehearsal, '#issue-rows').textContent) && /Registration/.test($(rehearsal, '#issue-rows').textContent));
-  click(rehearsal, '#issue-done');
+  check('Staff creation shows every assigned role', await until(() => {
+    const row = $$(rehearsal, '#staff-table tr').find(r => r.textContent.includes('Rehearsal multi-role staff'));
+    return row && /Judg/.test(row.textContent) && /Registration/.test(row.textContent);
+  }) && !$(rehearsal, '#issue-dialog').open);
   const sharedStaff = $$(rehearsal, '#staff-table tr').find(row=>row.textContent.includes('Rehearsal multi-role staff'));
   check('Shared staff password mutations are hidden in Rehearsal', !!sharedStaff && !sharedStaff.querySelector('[data-staff-action="reset"],[data-staff-action="revoke"]'));
   click(rehearsal, '#nav [data-t="notifications"]');

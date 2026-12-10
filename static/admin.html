@@ -708,7 +708,7 @@ async function vCredentials(message = '') {
       if (generation !== sectionKey) return;
       const issued = result.issued || (result.password && result.credential ? [{...result.credential, password: result.password, issuance_grant: result.issuance_grant}] : []);
       const resultMessage = result.issued ? result.issued.length + ' passwords issued.' + (result.skipped ? ' ' + result.skipped + ' existing passwords kept.' : '') :
-        body.action === 'revoke' ? 'Credential revoked.' : 'Password issued.';
+        body.action === 'revoke' ? 'Credential revoked.' : result.cleared ? 'Password cleared. Staff sign in with an invite, an email code or a passkey.' : 'Password issued.';
       let refreshFailed = false;
       try { await vCredentials(resultMessage); }
       catch (error) {
@@ -746,8 +746,8 @@ async function vCredentials(message = '') {
       rows.map(c => '<tr><td>' + KEV.esc(c.label) + (c.pair ? '<div class="small mut">Team ' + KEV.esc(c.pair) + ' · Person ' + KEV.esc(c.member) + '</div>' : '') +
       '</td><td>' + KEV.esc(c.grants?.length ? c.grants.map(KEV.accounts.grantLabel.bind(KEV.accounts)).join(', ') : roleName(c.role)) + '</td><td><span class="pill ' + (c.active ? 'ok">Active' : 'gray">Revoked') + '</span></td><td>' + KEV.esc(formatTime(c.created)) + '</td><td>' +
       KEV.esc(formatTime(c.last_used)) + '</td><td class="credential-actions"><div class="row">' +
-      (c.active ? showPasswordButton(c, 'data-credential') : '—') +
-      (c.active && c.can_manage_password ? '<button class="btn ghost sm" data-credential="reset" data-id="' + KEV.esc(c.id) + '">Reset</button><button class="btn bad sm" data-credential="revoke" data-id="' + KEV.esc(c.id) + '">Revoke</button>' : '') +
+      (c.active && !c.hashed_only ? showPasswordButton(c, 'data-credential') : c.active ? '' : '—') +
+      (c.active && c.can_manage_password ? '<button class="btn ghost sm" data-credential="reset" data-id="' + KEV.esc(c.id) + '">' + (c.hashed_only ? 'Clear password' : 'Reset') + '</button><button class="btn bad sm" data-credential="revoke" data-id="' + KEV.esc(c.id) + '">Revoke</button>' : '') +
       '</div></td></tr>').join('') + '</tbody></table>' : '<p class="small mut">No credentials for this role yet.</p>';
   };
   $('credential-filter').onchange = renderTable;
@@ -767,7 +767,7 @@ async function vCredentials(message = '') {
 
 function actionName(action) {
   const labels = {signin: 'Sign-in', 'signin-failed': 'Failed sign-in', signout: 'Sign-out', view: 'Page view', navigation: 'Navigation', download: 'Download', action: 'Change',
-    'credentials-create-staff': 'Staff password issued', 'credentials-create': 'Password issued', 'credentials-reveal': 'Password shown', 'credentials-reset': 'Password reset', 'credentials-revoke': 'Password revoked', 'credentials-bulk-participants': 'Participant passwords issued'};
+    'credentials-create-staff': 'Staff account created', 'credentials-clear': 'Staff password cleared', 'password-set': 'Password chosen', 'credentials-create': 'Password issued', 'credentials-reveal': 'Password shown', 'credentials-reset': 'Password reset', 'credentials-revoke': 'Password revoked', 'credentials-bulk-participants': 'Participant passwords issued'};
   const [key, section] = String(action || '').split(':');
   if (key === 'navigation' && section) return 'Opened ' + (PEOPLE[section] || TABS[section]?.[0] || ({run: 'Run', scores: 'Scores', display: 'Live View', final: 'Final', calib: 'Calibration'})[section] || 'section');
   return labels[action] || action || 'Unknown';
@@ -1046,21 +1046,23 @@ async function vAccess(message = '') {
   const used = new Set(accounts.filter(a=>a.credentials.some(c=>c.active)).flatMap(a=>a.grants.filter(g=>g.role==='judge').map(g=>g.station)));
   const stations = DS.stations.map(s=>s.station).filter(station=>!used.has(station));
   const roles = ['judge','registration','organizer','scoring','admin'];
-  $('main').innerHTML = '<section class="card"><h2>Staff passwords</h2><p>Create one named staff account and choose the dashboards they need. The same password opens all assigned roles. Participants are added through the team roster.</p>' +
-    '<form id="staff-access-form"><div class="form-row"><label class="field">Staff name<input type="text" name="label" required maxlength="80" autocomplete="off"></label>' +
-    '<label class="field">Password (optional)<input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" placeholder="Leave blank to generate"></label></div>' +
+  $('main').innerHTML = '<section class="card"><h2>Staff accounts</h2><p>Create one named staff account and choose the dashboards they need. You get an invite link for them: it signs them in once, then they add a passkey or choose their own password. Staff passwords are never shown to Admin. Participants are added through the team roster.</p>' +
+    '<form id="staff-access-form"><div class="form-row"><label class="field">Staff name<input type="text" name="label" required maxlength="80" autocomplete="off"></label></div>' +
     '<fieldset class="kevenos-account-roles"><legend>Staff roles</legend>' + roles.map(role=>'<div class="kevenos-account-role"><label><input type="checkbox" name="role" value="' + role + '"> <span><strong>' + roleName(role) + '</strong> <span class="small mut">' + KEV.esc(KEV.accounts.descriptions[role]) + '</span></span></label></div>').join('') + '</fieldset>' +
     '<label class="field" id="staff-station-field" hidden>Judging station<select name="station"><option value="">Choose a station</option>' + stations.map(station=>'<option value="'+station+'">Station '+station+'</option>').join('') + '</select></label>' +
-    '<p id="staff-access-preview" class="small mut">Choose at least one role. You can change roles later without changing the password.</p>' +
+    '<p id="staff-access-preview" class="small mut">Choose at least one role. You can change roles later.</p>' +
     (rehearsal ? '<div id="staff-shared-confirm" hidden><p>Operational staff roles apply in Live and Rehearsal. A Judge assignment applies to this Rehearsal only.</p><label><input type="checkbox" name="confirm_shared_roles"> I confirm these shared staff roles for this person.</label></div>' : '') +
-    '<button class="btn" type="submit">Create Staff password</button><p role="alert" id="staff-form-error"></p></form></section>' +
+    '<button class="btn" type="submit">Create staff account and invite</button><p role="alert" id="staff-form-error"></p></form></section>' +
     '<section class="card"><div class="row"><h2 class="grow">Staff accounts</h2><button class="btn ghost sm" data-jump="accounts">Manage all roles</button></div>' +
-    '<p class="small mut">Passwords belong to people; roles control access. Resetting or revoking a password signs that person out of every dashboard.' + (rehearsal ? ' Shared password resets and revocations require Live Event Data.' : '') + '</p>' +
+    '<p class="small mut">Roles control access. Invite sends a new one-time sign-in link. Clear password removes the password the person chose and signs them out of every dashboard; their passkeys keep working.' + (rehearsal ? ' Shared password changes require Live Event Data.' : '') + '</p>' +
+    '<div id="staff-invite-result" role="status"></div>' +
     '<div class="table-scroll" id="staff-table"><table><thead><tr><th>Name</th><th>Assigned roles</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + rows.map(c=>{
       const canRotate = c.can_manage_password;
       return '<tr><th scope="row">'+KEV.esc(c.account.label)+'</th><td>'+ (c.account.grants.map(g=>'<div>'+KEV.esc(KEV.accounts.grantLabel(g))+'</div>').join('') || 'No roles in this workspace') +'</td><td>'+(c.active?'Active':'Revoked')+'</td><td><div class="row">'+
-        '<button class="btn ghost sm" data-edit-staff="'+KEV.esc(c.account.id)+'">Edit roles</button>' + (c.active?showPasswordButton(c,'data-staff-action'):'') +
-        (canRotate?'<button class="btn ghost sm" data-staff-action="reset" data-id="'+KEV.esc(c.id)+'">Reset</button>'+(c.active?'<button class="btn bad sm" data-staff-action="revoke" data-id="'+KEV.esc(c.id)+'">Revoke</button>':''):'')+'</div></td></tr>';
+        '<button class="btn ghost sm" data-edit-staff="'+KEV.esc(c.account.id)+'">Edit roles</button>' +
+        (c.active&&!c.hashed_only?showPasswordButton(c,'data-staff-action'):'') +
+        (c.active&&canRotate&&c.hashed_only?'<button class="btn ghost sm" data-staff-invite="'+KEV.esc(c.account.id)+'">Invite</button>':'') +
+        (canRotate?'<button class="btn ghost sm" data-staff-action="reset" data-id="'+KEV.esc(c.id)+'">'+(c.hashed_only?'Clear password':'Reset')+'</button>'+(c.active?'<button class="btn bad sm" data-staff-action="revoke" data-id="'+KEV.esc(c.id)+'">Revoke</button>':''):'')+'</div></td></tr>';
     }).join('')+'</tbody></table>' + (!rows.length?'<p>No staff accounts yet. Create one above.</p>':'') + '</div></section>';
   const form = $('staff-access-form');
   const selected = () => [...form.querySelectorAll('[name="role"]:checked')].map(el=>el.value);
@@ -1074,6 +1076,17 @@ async function vAccess(message = '') {
       if(event?.target.name==='role')form.elements.confirm_shared_roles.checked=false;}
   };
   form.oninput=()=>{staffDirty=true;};form.onchange=update;update();
+  // Staff passwords are never generated or shown: Admin hands out invite links instead.
+  const invite = async (accountId, label, done) => {
+    let result, problem;
+    try{result=await post('/api/admin/accounts/invite',{id:accountId});}catch(error){problem=error;}
+    if(!active || generation!==sectionKey)return;
+    if(done)await vAccess(done);
+    const out=$('staff-invite-result');
+    if(!out)return;
+    if(result)KEV.accounts.showInvite(out,result,label);
+    else out.textContent=(done?done+' ':'')+'No invite link was made: '+problem.message;
+  };
   const change = async (body, button) => {
     if(issuing)return;
     issuing=true;button.disabled=true;
@@ -1081,10 +1094,14 @@ async function vAccess(message = '') {
       const result=await post('/api/admin/credentials',body);
       if(!active || generation!==sectionKey)return;
       staffDirty=false;
-      const issued=result.password?[{...result.credential,password:result.password,issuance_grant:result.issuance_grant}]:[];
-      try{await vAccess(body.action==='revoke'?'Staff password revoked.':'Staff password saved.');}
-      catch(error){if(!issued.length)throw error;setStatus('Password saved. Refresh the staff list when ready.');}
-      if(active && generation===sectionKey && issued.length)showIssued(issued);
+      if(result.password){
+        // Local kits (no invites) still issue staff passwords.
+        const issued=[{...result.credential,password:result.password,issuance_grant:result.issuance_grant}];
+        try{await vAccess('Staff password saved.');}catch(error){setStatus('Password saved. Refresh the staff list when ready.');}
+        if(active && generation===sectionKey)showIssued(issued);
+      }
+      else if(body.action==='create-staff')await invite(result.credential.account_id||result.credential.id,result.credential.label,'Staff account created.');
+      else await vAccess(body.action==='revoke'?'Staff access revoked.':'Password cleared. They can sign in with an invite, an email code or a passkey.');
     } catch(error){if(generation===sectionKey)fail(error,generation);}
     finally{issuing=false;button.disabled=false;}
   };
@@ -1095,13 +1112,21 @@ async function vAccess(message = '') {
     const grants=chosen.map(role=>role==='judge'?{role,station:Number(form.elements.station.value)}:{role});
     if(chosen.includes('judge') && !form.elements.station.value){$('staff-form-error').textContent='Choose an available judging station.';return;}
     if(rehearsal && chosen.some(role=>role!=='judge') && !form.elements.confirm_shared_roles.checked){$('staff-form-error').textContent='Confirm that shared staff roles apply in Live and Rehearsal.';return;}
-    change({action:'create-staff',label:form.elements.label.value.trim(),password:form.elements.password.value || undefined,grants,
+    change({action:'create-staff',label:form.elements.label.value.trim(),grants,
       ...(rehearsal?{confirm_shared_roles:!!form.elements.confirm_shared_roles.checked}:{})},event.submitter || form.querySelector('[type="submit"]'));
   };
   $('main').querySelectorAll('[data-staff-action]').forEach(button=>button.onclick=()=>{
     if(button.dataset.staffAction==='reveal'){showPassword(button,generation);return;}
     const row=rows.find(c=>c.id===button.dataset.id);
-    if(confirm('This '+button.dataset.staffAction+'s the password for '+row.account.label+' and signs them out of all dashboards. Continue?'))change({action:button.dataset.staffAction,id:row.id},button);
+    const what=button.dataset.staffAction!=='reset'?'This revokes access for '+row.account.label:row.hashed_only?'This clears the password '+row.account.label+' chose':'This resets the password for '+row.account.label;
+    if(confirm(what+' and signs them out of all dashboards. Continue?'))change({action:button.dataset.staffAction,id:row.id},button);
+  });
+  $('main').querySelectorAll('[data-staff-invite]').forEach(button=>button.onclick=async()=>{
+    if(issuing)return;
+    const row=rows.find(c=>c.account.id===button.dataset.staffInvite);
+    issuing=true;button.disabled=true;
+    try{await invite(row.account.id,row.account.label);}
+    finally{issuing=false;button.disabled=false;}
   });
   $('main').querySelectorAll('[data-edit-staff]').forEach(button=>button.onclick=async()=>{
     await select('accounts',true);

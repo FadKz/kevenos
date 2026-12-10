@@ -67,7 +67,7 @@ class EventDayRehearsal(unittest.TestCase):
         issued = self.browser('/api/admin/credentials',
                               {'action': 'create', 'role': role, 'label': 'Synthetic rehearsal', **fields},
                               cookie=self.admin)
-        return self.login(role, issued['password'])
+        return self.login(role, machine.access.with_test_password(issued)['password'])
 
     def read(self, resource, **arguments):
         code, result = self.f.req('read', {'resource': resource, 'arguments': arguments})

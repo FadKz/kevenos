@@ -245,5 +245,118 @@ class AccountLinks(base.unittest.TestCase):
         self.assertEqual(SEND_SYSTEM(S, 'person@example.com', 'x', 'y'), 'unavailable')
 
 
+    # ---- staff passwords (phase 6) ----
+
+    def test_staff_set_their_own_password_and_other_sessions_end(self):
+        issued, cookie = self.person([{'role': 'judge', 'station': 2}])
+        other = self.login('desk', issued['password'])
+        url = '/api/access/password'
+        # A password session must prove the current password.
+        self.call('POST', url, {'password': 'Synthetic new pass 1'}, cookie, dashboard='home', status=403)
+        self.call('POST', url, {'password': 'Synthetic new pass 1', 'current': 'wrong-password'}, cookie, dashboard='home', status=403)
+        data, _ = self.call('POST', url, {'password': 'short', 'current': issued['password']}, cookie, dashboard='home', status=400)
+        self.assertIn('12', data['error'])
+        self.call('POST', url, {'password': 'Synthetic new pass 1', 'current': issued['password']}, cookie, dashboard='home')
+        self.assertTrue(self.call('GET', '/api/access/me', cookie=cookie, dashboard='home')[0]['authenticated'])
+        self.assertFalse(self.call('GET', '/api/access/me', cookie=other, dashboard='home')[0]['authenticated'])
+        self.request('POST', '/api/access/login', {'password': issued['password']}, status=403)
+        self.login('desk', 'Synthetic new pass 1')
+        row = S.AUTH_DB.execute('SELECT * FROM access_credentials WHERE id=?', (issued['credential']['id'],)).fetchone()
+        self.assertEqual(bytes(row['password_box']), b'')
+        self.call('POST', '/api/admin/credentials', {'action': 'reveal', 'id': row['id']}, status=409)
+
+    def test_invite_sessions_set_a_password_without_the_old_one(self):
+        issued, _ = self.person([{'role': 'registration'}])
+        invite, _ = self.call('POST', '/api/admin/accounts/invite', {'id': issued['credential']['id']})
+        _, cookie = self.anonymous('/api/access/invite/accept', {'token': self.secret(invite['url'], 'invite')[0]})
+        self.call('POST', '/api/access/password', {'password': 'Synthetic invite pass'}, cookie, dashboard='home')
+        self.login('desk', 'Synthetic invite pass')
+
+    def test_a_clashing_password_signs_the_person_out(self):
+        issued, cookie = self.person([{'role': 'organizer'}])
+        other, _ = self.person([{'role': 'scoring'}])
+        taken = access.give_test_password(other['credential']['id'])
+        data, _ = self.call('POST', '/api/access/password', {'password': taken, 'current': issued['password']}, cookie,
+                            dashboard='home', status=400)
+        self.assertIn('signed out', data['error'])
+        self.assertFalse(self.call('GET', '/api/access/me', cookie=cookie, dashboard='home')[0]['authenticated'])
+        # Their own password still works; the other account is untouched.
+        self.login('desk', issued['password'])
+        self.login('desk', taken)
+
+    def test_participants_guests_and_owner_cannot_use_the_staff_password_form(self):
+        self.request('POST', '/api/desk/roster', {'rows': [{'pair': 1, 'partner': 'Example', 'p1': 'Synthetic Player'}]}, self.admin)
+        participant = self.issue('participant', pair=1, member=1)
+        cookie = self.login('participant', participant['password'])
+        self.call('POST', '/api/access/password', {'password': 'Synthetic new pass 1', 'current': participant['password']},
+                  cookie, dashboard='home', status=403)
+        self.call('POST', '/api/access/password', {'password': 'Synthetic new pass 1', 'current': S.CFG['password']},
+                  self.admin, dashboard='home', status=403)
+
+    def test_admin_cannot_choose_show_or_email_a_staff_password(self):
+        creds = '/api/admin/credentials'
+        self.call('POST', creds, {'action': 'create-staff', 'label': 'Synthetic staff', 'password': 'Admin chosen pass',
+                                  'grants': [{'role': 'organizer'}]}, status=400)
+        self.call('POST', creds, {'action': 'create', 'role': 'judge', 'station': 1, 'label': 'Synthetic judge',
+                                  'password': 'Admin chosen pass'}, status=400)
+        created, _ = self.call('POST', creds, {'action': 'create-staff', 'label': 'Synthetic staff', 'grants': [{'role': 'organizer'}]})
+        self.assertIsNone(created['password'])
+        self.assertNotIn('issuance_grant', created)
+        cid = created['credential']['id']
+        row = S.AUTH_DB.execute('SELECT password_box FROM access_credentials WHERE id=?', (cid,)).fetchone()
+        self.assertIsNone(row['password_box'])
+        self.call('POST', creds, {'action': 'reveal', 'id': cid}, status=409)
+        self.call('POST', creds, {'action': 'reset', 'id': cid, 'password': 'Admin chosen pass'}, status=400)
+        cleared, _ = self.call('POST', creds, {'action': 'reset', 'id': cid})
+        self.assertEqual((cleared['password'], cleared['cleared']), (None, True))
+
+    def test_promoting_a_participant_to_staff_forgets_the_admin_issued_password(self):
+        self.request('POST', '/api/desk/roster', {'rows': [{'pair': 1, 'partner': 'Example', 'p1': 'Synthetic Player'}]}, self.admin)
+        participant = self.issue('participant', pair=1, member=1)
+        self.assertTrue(participant['password'])
+        self.grants(participant['credential'], [{'role': 'organizer'}])
+        self.request('POST', '/api/access/login', {'password': participant['password']}, status=403)
+        row = S.AUTH_DB.execute('SELECT password_box FROM access_credentials WHERE id=?', (participant['credential']['id'],)).fetchone()
+        self.assertIsNone(row['password_box'])
+        self.call('POST', '/api/admin/credentials', {'action': 'reveal', 'id': participant['credential']['id']}, status=409)
+
+    def test_choosing_a_password_ends_pending_invites(self):
+        issued, cookie = self.person([{'role': 'judge', 'station': 1}])
+        invite, _ = self.call('POST', '/api/admin/accounts/invite', {'id': issued['credential']['id']})
+        self.call('POST', '/api/access/password', {'password': 'Synthetic new pass 1', 'current': issued['password']}, cookie, dashboard='home')
+        self.anonymous('/api/access/invite/peek', {'token': self.secret(invite['url'], 'invite')[0]}, status=404)
+
+    def test_local_kits_keep_admin_issued_staff_passwords(self):
+        with patch.dict(os.environ, {'KEVENOS_HOSTED': '0'}):
+            with S.AUTH_DB:
+                local = S.event_access.create_credential(S, 'judge', 'Synthetic local judge', station=1)
+            self.assertTrue(local['password'])
+            row = S.AUTH_DB.execute('SELECT * FROM access_credentials WHERE id=?', (local['credential']['id'],)).fetchone()
+            self.assertFalse(S.event_access.hashed_only(S, row))
+            self.assertEqual(S.event_access.reveal_password(S, row), local['password'])
+        # The same record is hashed-only once the event is hosted, and startup forgets the copy.
+        self.assertTrue(S.event_access.hashed_only(S, row))
+        with S.AUTH_DB:
+            S.event_access.migrate(S.AUTH_DB)
+        self.assertIsNone(S.AUTH_DB.execute('SELECT password_box FROM access_credentials WHERE id=?', (row['id'],)).fetchone()['password_box'])
+
+    def test_startup_forgets_reversible_staff_passwords_but_keeps_participant_and_demo_ones(self):
+        db = S.AUTH_DB
+        self.request('POST', '/api/desk/roster', {'rows': [{'pair': 1, 'partner': 'Example', 'p1': 'Synthetic Player'}]}, self.admin)
+        participant = self.issue('participant', pair=1, member=1)
+        staff = self.issue('registration')
+        with db:
+            # As an older release left them: every password sealed for Admin to show.
+            for cid in (participant['credential']['id'], staff['credential']['id']):
+                db.execute('UPDATE access_credentials SET password_box=? WHERE id=?', (b'x' * 40, cid))
+            db.execute("INSERT INTO access_credentials(id,label,role,lookup,password_hash,created,password_box) VALUES('demo-organizer','Demo','organizer','demo-lookup','x',0,?)", (b'y' * 40,))
+        with db:
+            S.event_access.migrate(db)
+        boxes = {r['id']: r['password_box'] for r in db.execute('SELECT id,password_box FROM access_credentials')}
+        self.assertIsNone(boxes[staff['credential']['id']])
+        self.assertEqual(bytes(boxes[participant['credential']['id']]), b'x' * 40)
+        self.assertEqual(bytes(boxes['demo-organizer']), b'y' * 40)
+
+
 if __name__ == '__main__':
     unittest.main()

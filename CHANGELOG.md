@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Staff and judge passwords are now a fallback that only the person knows. Admin no
+  longer chooses, generates, shows or emails them: creating a staff account gives an
+  invite link, Reset becomes **Clear password**, and Show password is gone for staff.
+  Staff choose or change their password on Home. Copies of staff passwords that older
+  releases kept for Admin to show are deleted at startup (the passwords still work).
+  Participant QR codes and passwords, the Guest password and the demo sign-ins are
+  unchanged. See `docs/INVITES.md`.
+
 - Name the first Admin with `KEVENOS_ADMIN_EMAIL` (and `KEVENOS_ADMIN_NAME`). Until an
   Admin has a passkey, each start prints a 30-minute setup link (emailed with a code
   when mail is configured) that leads to saving a passkey. Naming the first Admin turns

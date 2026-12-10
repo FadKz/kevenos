@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Welcome | KevenOS</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/event.css">
+</head>
+<body>
+  <main class="event-shell event-main">
+    <section class="card event-section" aria-labelledby="welcome-title">
+      <h1 id="welcome-title">Welcome</h1>
+      <p id="welcome-status" role="status">Checking your link…</p>
+      <form id="welcome-invite" hidden>
+        <p id="welcome-roles"></p>
+        <details>
+          <summary>Also set a password (optional)</summary>
+          <p class="small mut">A password lets you sign in when your passkey is not at hand. You can add a passkey on the next page.</p>
+          <label class="event-field" for="welcome-password">New password (12 or more characters)
+            <input id="welcome-password" type="password" autocomplete="new-password" minlength="12" maxlength="128">
+          </label>
+        </details>
+        <button class="btn" id="welcome-accept" type="submit">Continue</button>
+      </form>
+      <form id="welcome-email" hidden>
+        <p>Press Continue to sign in. The link works once.</p>
+        <button class="btn" type="submit">Continue</button>
+      </form>
+      <p id="welcome-error" class="event-form-error" role="alert"></p>
+      <noscript>Open this link in a browser with JavaScript enabled.</noscript>
+    </section>
+  </main>
+  <script src="/static/welcome.js"></script>
+</body>
+</html>

@@ -30,6 +30,22 @@
         <button class="btn ghost" id="passkey-continue" type="button">Sign in with a passkey</button>
         <p id="passkey-error" class="event-form-error" role="alert"></p>
       </div>
+      <div id="email-signin" hidden>
+        <form id="email-start">
+          <label class="event-field" for="email-address">Or get a sign-in code by email
+            <input id="email-address" type="email" autocomplete="email" maxlength="254" required>
+          </label>
+          <button class="btn ghost" id="email-send" type="submit">Email me a code</button>
+        </form>
+        <form id="email-verify" hidden>
+          <p id="email-sent" class="small mut" role="status"></p>
+          <label class="event-field" for="email-code">6-digit code
+            <input id="email-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
+          </label>
+          <button class="btn" id="email-continue" type="submit">Sign in</button>
+        </form>
+        <p id="email-error" class="event-form-error" role="alert"></p>
+      </div>
       <button class="btn ghost" id="local-signout" type="button" data-nav-signout hidden>Sign out</button>
       <p class="small mut event-privacy">Admins can see sign-ins, IP addresses, available country information and site activity for 30 days.</p>
 
@@ -54,6 +70,21 @@
       try{await KEV.passkeys.signIn();location.replace('/home');}
       catch(error){$('passkey-error').textContent=KEV.passkeys.message(error);}
       finally{signingIn=false;$('passkey-continue').disabled=false;}
+    };
+    let emailFlow='';
+    if(KEV.profile.hosted)KEV.api('/api/access/methods').then(methods=>{$('email-signin').hidden=!methods.email;}).catch(()=>{});
+    $('email-start').onsubmit=async event=>{
+      event.preventDefault();$('email-error').textContent='';$('email-send').disabled=true;
+      try{const result=await KEV.api('/api/access/email/start',{body:{email:$('email-address').value}});emailFlow=result.flow;
+        $('email-sent').textContent=result.message;$('email-verify').hidden=false;$('email-code').focus();}
+      catch(error){$('email-error').textContent=error.status?error.message:'Cannot reach the event. Try again.';}
+      finally{$('email-send').disabled=false;}
+    };
+    $('email-verify').onsubmit=async event=>{
+      event.preventDefault();if(signingIn)return;signingIn=true;$('email-error').textContent='';$('email-continue').disabled=true;
+      try{await KEV.api('/api/access/email/verify',{body:{flow:emailFlow,code:$('email-code').value}});location.replace('/home');}
+      catch(error){$('email-error').textContent=error.status?error.message:'Cannot reach the event. Try again.';}
+      finally{signingIn=false;$('email-continue').disabled=false;}
     };
     async function resumeSession(){
       try{

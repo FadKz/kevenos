@@ -28,3 +28,6 @@
   .kevenos-nav-current { flex-wrap: wrap; }
   .kevenos-nav-current > [data-kevenos-help] { min-height: 38px; padding-inline: 4px; }
 }
+.kevenos-account-signin { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line, #ddd); display: grid; gap: 10px; }
+.kevenos-account-signin form { display: grid; gap: 8px; max-width: 520px; }
+.kevenos-invite-url { width: 100%; font-family: monospace; }

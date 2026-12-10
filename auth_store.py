@@ -17,7 +17,7 @@ import secrets
 import time
 
 RATE_RETENTION = 3600            # seconds of attempts kept for any window
-CHALLENGE_MAX_TTL = 24 * 3600
+CHALLENGE_MAX_TTL = 7 * 24 * 3600
 PURPOSE = re.compile(r'[a-z][a-z0-9_.-]{0,47}')
 IDENTITY_KINDS = ('passkey', 'oidc')
 EMAIL_ERROR = 'Enter one email address.'
@@ -142,6 +142,39 @@ def consume_challenge(s, db, purpose, token, subject=None):
     return json.loads(row['payload'])
 
 
+def record_challenge_failure(s, db, purpose, token, limit):
+    """Count a wrong answer (such as an email code). The challenge is removed at the limit.
+
+    Returns the attempts left, 0 once removed. The UPDATE is conditional on the stored
+    count, so concurrent wrong answers on several instances cannot exceed the limit.
+    """
+    row = _live(s, db, purpose, token, None)
+    if not row:
+        return 0
+    payload = json.loads(row['payload'])
+    used = int(payload.get('attempts', 0)) + 1
+    if used >= limit:
+        db.execute('DELETE FROM auth_challenges WHERE digest=?', (row['digest'],))
+        return 0
+    changed = db.execute('UPDATE auth_challenges SET payload=? WHERE digest=? AND payload=?',
+                         (json.dumps(payload | {'attempts': used}, separators=(',', ':')), row['digest'], row['payload']))
+    if changed.rowcount != 1:
+        db.execute('DELETE FROM auth_challenges WHERE digest=?', (row['digest'],))
+        return 0
+    return limit - used
+
+
+def revoke_challenges(db, purpose, subject):
+    """Remove every live challenge of one purpose for one subject (for example older invites)."""
+    db.execute('DELETE FROM auth_challenges WHERE purpose=? AND subject=?', (purpose, subject))
+
+
+def challenge_expiry(db, purpose, subject):
+    row = db.execute('SELECT max(expires) FROM auth_challenges WHERE purpose=? AND subject=? AND expires>?',
+                     (purpose, subject, time.time())).fetchone()
+    return row[0] if row else None
+
+
 def _live(s, db, purpose, token, subject):
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token) or not PURPOSE.fullmatch(purpose or ''):
         return None
@@ -190,3 +223,10 @@ def remove_identities(db, account_id):
 def admin_passkey_required():
     """KEVENOS_ADMIN_PASSKEY_REQUIRED=1: the Admin dashboard needs a passkey session."""
     return os.environ.get('KEVENOS_ADMIN_PASSKEY_REQUIRED') == '1'
+
+
+# Requests that establish an identity. They skip the workspace-context and
+# signed-in identity guards, like password sign-in.
+SIGN_IN_PATHS = ('/api/access/passkeys/login/options', '/api/access/passkeys/login',
+                 '/api/access/invite/peek', '/api/access/invite/accept',
+                 '/api/access/email/start', '/api/access/email/verify')

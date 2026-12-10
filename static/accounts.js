@@ -19,11 +19,27 @@ KEV.accounts = {
   grantLabel(grant) {
     return [KEV.profile.label(grant.role), this.assignment(grant)].filter(Boolean).join(' · ');
   },
+  signInSection(account, mail, reason) {
+    const esc = KEV.esc;
+    const staff = account.grants.some(grant=>['admin','organizer','scoring','registration','judge'].includes(grant.role));
+    const dates = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
+    return '<section class="kevenos-account-signin" aria-label="Sign-in"><h3>Sign-in</h3>' +
+      '<p class="small">' + (account.passkeys ? account.passkeys + ' passkey' + (account.passkeys===1?'':'s') : 'No passkeys') +
+      (account.invite_expires ? ' · Invite waiting until ' + esc(dates.format(account.invite_expires * 1000)) : '') + '</p>' +
+      '<form id="kevenos-account-email"><label class="field">Email address<input name="email" type="email" maxlength="254" value="' + esc(account.email || '') + '" placeholder="name@example.com"></label>' +
+      reason + '<button class="btn ghost" type="submit">Save email</button><p role="alert" data-error></p></form>' +
+      (staff ? '<form id="kevenos-account-invite"><p class="small mut">An invite link signs this person in once, lets them add a passkey and set their own password.</p>' +
+        (mail && account.email ? '<label><input type="checkbox" name="send" checked> Email it to ' + esc(account.email) + '</label>' : '') +
+        '<button class="btn" type="submit">Create invite link</button><div data-invite-result role="status"></div><p role="alert" data-error></p></form>' : '') +
+      (account.passkeys ? '<details><summary>Remove all passkeys</summary><form id="kevenos-account-passkeys"><p>Use this when a device is lost or the event address changed. The person is signed out and adds a passkey again after signing in with an invite, email code or password.</p>' +
+        reason + '<button class="btn bad" type="submit">Remove passkeys</button><p role="alert" data-error></p></form></details>' : '') +
+      '</section>';
+  },
   status(account) {
     if (!account.credentials.some(credential=>credential.active)) return 'No active password';
     return account.grants.length ? 'Active' : 'Access setup needed';
   },
-  mount(container, {accounts, roles, roster, stations, mode, actorId, save, reload}) {
+  mount(container, {accounts, roles, roster, stations, mode, actorId, save, reload, invite, mail}) {
     const esc = KEV.esc;
     const rehearsal = mode === 'rehearsal';
     const dates = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
@@ -46,11 +62,11 @@ KEV.accounts = {
     container.querySelectorAll('[data-account-index]').forEach(button=>button.onclick=()=>{
       if (this.busy || (this.dirty && !confirm('Discard unsaved access changes?'))) return;
       editor.hidden=false;
-      this.edit(editor,accounts[Number(button.dataset.accountIndex)], {roles, roster, stations, rehearsal, actorId, sources, save, reload});
+      this.edit(editor,accounts[Number(button.dataset.accountIndex)], {roles, roster, stations, rehearsal, actorId, sources, save, reload, invite, mail});
       editor.querySelector('h2').focus();
     });
   },
-  edit(editor, account, {roles, roster, stations, rehearsal, actorId, sources, save, reload}) {
+  edit(editor, account, {roles, roster, stations, rehearsal, actorId, sources, save, reload, invite, mail}) {
     const esc = KEV.esc;
     const assigned = new Map(account.grants.map(grant=>[grant.role, grant]));
     const scopes = {
@@ -96,7 +112,7 @@ KEV.accounts = {
       '</fieldset><p class="small" data-role-preview></p>' +
       (rehearsal ? '<div data-shared-confirm hidden><p>Shared staff roles apply in <strong>Live and Rehearsal</strong>. Judge and Participant assignments apply only to Rehearsal. The event will stay in Rehearsal.</p><label><input type="checkbox" name="confirm_shared_roles"> I confirm these shared staff-role changes for this person.</label></div>' : '') + reason +
       '<p class="small mut">Saving changes signs this person out. Their password stays the same.</p><button class="btn" type="submit">Save roles</button>' +
-      '<p role="alert" data-error></p></form>' + linkForm;
+      '<p role="alert" data-error></p></form>' + this.signInSection(account, mail, reason) + linkForm;
     const grantsForm = editor.querySelector('#kevenos-account-grants');
     const link = editor.querySelector('#kevenos-account-link');
     const roleBlocks = [...grantsForm.querySelectorAll('[data-role]')];
@@ -163,6 +179,36 @@ KEV.accounts = {
       };
       link.onsubmit = submit(link,()=>({action:'link',source_id:source().id,source_revision:source().revision,confirm:link.elements.namedItem('confirm').value}));
     }
+    const emailForm = editor.querySelector('#kevenos-account-email');
+    if (emailForm) emailForm.onsubmit = submit(emailForm,()=>({action:'email',email:emailForm.elements.namedItem('email').value.trim()}));
+    const resetForm = editor.querySelector('#kevenos-account-passkeys');
+    if (resetForm) resetForm.onsubmit = submit(resetForm,()=>({action:'reset-passkeys'}));
+    const inviteForm = editor.querySelector('#kevenos-account-invite');
+    if (inviteForm) inviteForm.onsubmit = async event => {
+      event.preventDefault();
+      if (this.busy) return;
+      const out = inviteForm.querySelector('[data-invite-result]'), error = inviteForm.querySelector('[data-error]');
+      const button = inviteForm.querySelector('[type="submit"]');
+      error.textContent = ''; out.replaceChildren();
+      this.busy = button.disabled = true;
+      try {
+        const result = await invite({id:account.id, ...(inviteForm.elements.namedItem('send')?.checked ? {send:true} : {})});
+        if (result.emailed) out.textContent = 'Invite emailed to ' + result.emailed + '. It works once, for 3 days.';
+        else {
+          const note = document.createElement('p');
+          note.textContent = (result.mail_status ? 'The email could not be sent. ' : '') + 'Share this link with ' + account.label + ' privately. It works once, for 3 days, and replaces any earlier invite.';
+          const field = document.createElement('input');
+          field.readOnly = true; field.value = result.url; field.className = 'kevenos-invite-url'; field.setAttribute('aria-label','Invite link');
+          const copy = document.createElement('button');
+          copy.type = 'button'; copy.className = 'btn ghost sm'; copy.textContent = 'Copy link';
+          copy.onclick = async () => { try { await navigator.clipboard.writeText(result.url); copy.textContent = 'Copied'; } catch (problem) { field.select(); } };
+          out.append(note, field, copy);
+          field.select();
+        }
+      } catch (problem) {
+        error.textContent = problem.message;
+      } finally {this.busy = button.disabled = false;}
+    };
     editor.querySelectorAll('form').forEach(form=>form.oninput=()=>{form.dataset.accountDirty='1';});
     update();
   }

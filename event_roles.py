@@ -113,7 +113,7 @@ def select(s,headers,parent):
 
 def guard(s,h,path,body=None):
     if not s.hosted() or not path.startswith('/api/'):return False
-    if path in ('/api/access/login','/api/access/logout', '/api/access/registration-link','/api/access/passkeys/login/options','/api/access/passkeys/login'):return False
+    if path in ('/api/access/login','/api/access/logout', '/api/access/registration-link') or path in auth_store.SIGN_IN_PATHS:return False
     parent=s.event_access.root_session(s,h.headers)
     ident=s.event_access.session(s,h.headers)
     if h.headers.get('X-Dashboard') and parent and not ident:
@@ -265,8 +265,10 @@ def handle(s,h,path,body=None):
             if body is None:
                 rows=[]
                 for a in db.execute('SELECT * FROM person_accounts WHERE active=1 ORDER BY label').fetchall():
-                    rows.append(dict(a,account_type=account_type(s,a['id']),grants=grants(s,a['id']),credentials=[dict(c) for c in db.execute('SELECT id,label,role,active,last_used FROM access_credentials WHERE account_id=?',(a['id'],))]))
-                h.send(200,{'accounts':rows,'roles':[dict(id=r,label=ROLES[r][0]) for r in ORDER]});return True
+                    rows.append(dict(a,account_type=account_type(s,a['id']),grants=grants(s,a['id']),credentials=[dict(c) for c in db.execute('SELECT id,label,role,active,last_used FROM access_credentials WHERE account_id=?',(a['id'],))],
+                        passkeys=db.execute("SELECT count(*) FROM account_identities WHERE account_id=? AND kind='passkey'",(a['id'],)).fetchone()[0],
+                        invite_expires=auth_store.challenge_expiry(db,'invite',a['id'])))
+                h.send(200,{'accounts':rows,'roles':[dict(id=r,label=ROLES[r][0]) for r in ORDER],'mail':s.event_mail.configured()});return True
             aid=body.get('id');a=db.execute('SELECT * FROM person_accounts WHERE id=? AND active=1',(aid,)).fetchone()
             if not a:raise ValueError('Account not found.')
             if body.get('revision')!=a['revision']:

@@ -24,6 +24,7 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, Authentica
                                       PublicKeyCredentialDescriptor, ResidentKeyRequirement,
                                       UserVerificationRequirement)
 
+import account_links
 import auth_store
 import public_origin
 
@@ -104,8 +105,14 @@ def _may_change(s, parent, rp_id):
     """
     if parent.get('assurance') == 'participant_qr':
         raise PermissionError('Sign in with your password to add a passkey.')
+    # An email code or an Admin's invite can replace a lost passkey; a password cannot.
+    # Not for Admin accounts: a mailbox alone must not reach Admin. Another Admin removes
+    # their passkeys first (Remove all passkeys), then any sign-in can add a new one.
     if _any_passkey(s, parent['account_id']) and parent.get('assurance') != 'passkey':
-        raise PermissionError('Sign in with one of your passkeys to change them.')
+        holds_admin = _db(s).execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (parent['account_id'],)).fetchone()
+        if parent.get('assurance') not in ('email', 'invite') or holds_admin:
+            raise PermissionError('Sign in with one of your passkeys to change them.' + (
+                ' If you lost them, ask another Admin to remove your passkeys.' if holds_admin else ''))
 
 
 def handle_get(s, h, path):
@@ -183,6 +190,7 @@ def register(s, h, body, rp):
         if not parent:
             return
         _may_change(s, parent, rp_id)
+        replaced = _any_passkey(s, parent['account_id'])
         ceremony = auth_store.consume_challenge(s, db, 'passkey.register', body.get('ceremony'), subject=parent['account_id'])
         if not ceremony or not hmac.compare_digest(ceremony['session'], parent['digest']):
             raise ValueError('This passkey setup expired. Start again.')
@@ -202,10 +210,11 @@ def register(s, h, body, rp):
             'backed_up': bool(verified.credential_backed_up), 'aaguid': str(verified.aaguid)})
         # Creating a passkey with user verification in this browser proves it from now on.
         # Participant QR sessions keep their narrow scope.
-        if parent.get('assurance') == 'password':
+        if parent.get('assurance') in ('password', 'email', 'invite'):
             db.execute("UPDATE role_sessions SET assurance='passkey' WHERE digest=?", (parent['digest'],))
         s.audit('account', 'passkey-added', json.dumps({'account_id': parent['account_id'], 'identity': identity}))
     h._activity_action = 'passkey-added'
+    account_links.notify_passkey_added(s, parent['account_id'], label, parent.get('assurance'), replaced)
     h.send(200, {'ok': True, 'id': identity, 'label': label})
 
 

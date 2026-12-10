@@ -145,7 +145,7 @@ def guard(s, h, path, write=False):
     """Run before all domain handlers. A bad child never becomes its parent."""
     if not s.hosted():
         return False
-    if path in ('/api/access/login', '/api/login', '/api/site-login', '/api/site-logout', '/api/role-logout', '/api/access/passkeys/login/options', '/api/access/passkeys/login'):
+    if path in ('/api/access/login', '/api/login', '/api/site-login', '/api/site-logout', '/api/role-logout') or path in s.auth_store.SIGN_IN_PATHS:
         return False
     if s.event_access.event_roles.guard(s,h,path):return True
     ident = s.event_access.session(s, h.headers)

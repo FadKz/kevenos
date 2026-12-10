@@ -31,6 +31,9 @@ computer it runs on. Venue options are in [`docs/HTTPS.md`](docs/HTTPS.md).
 
 Hosted events support passkey sign-in, and `KEVENOS_ADMIN_PASSKEY_REQUIRED=1` limits
 Admin to passkey sessions. See [`docs/PASSKEYS.md`](docs/PASSKEYS.md).
+Staff and judges can be invited with one-time links, and anyone with an email address
+on their account can sign in with an email code when mail is configured. See
+[`docs/INVITES.md`](docs/INVITES.md).
 
 ## Optional integrations
 

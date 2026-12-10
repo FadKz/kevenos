@@ -32,6 +32,13 @@
       </form>
       <p id="home-passkeys-status" role="status"></p>
     </section>
+    <section id="home-sso" class="role-passkeys" aria-labelledby="home-sso-title" hidden>
+      <h2 id="home-sso-title">Single sign-on</h2>
+      <p>Link your organization account to sign in with it next time.</p>
+      <ul id="home-sso-list"></ul>
+      <div id="home-sso-buttons" class="row"></div>
+      <p id="home-sso-status" role="status"></p>
+    </section>
     <section id="home-password" class="role-passkeys" aria-labelledby="home-password-title" hidden>
       <h2 id="home-password-title">Password</h2>
       <p>Choose your own password as a fallback for when you cannot use a passkey. Nobody else can see it, Admin included. Saving it signs you out on your other devices.</p>
@@ -140,6 +147,45 @@
       catch (error) { $('home-passkeys-status').textContent = KEV.passkeys.message(error); }
     };
 
+    const SSO_RESULTS = {linked: 'Linked. You can now sign in with it.', taken: 'That account is already linked to someone else at this event.',
+      expired: 'Linking took too long or was finished in another session. Try again.', cancelled: 'Linking was cancelled.',
+      failed: 'Linking with that provider did not work. Try again.'};
+    async function renderSso(me) {
+      if (KEV.profile.token || me.account_id === 'owner-recovery' || me.role === 'guest' || ['participant_qr', 'setup'].includes(me.assurance)) return;
+      let data;
+      try { data = await KEV.api('/api/access/oidc'); } catch (error) { return; }
+      data = {providers: Array.isArray(data?.providers) ? data.providers : [], linked: Array.isArray(data?.linked) ? data.linked : [], may_link: !!data?.may_link};
+      if (!data.providers.length && !data.linked.length) return;
+      const status = $('home-sso-status');
+      const result = new URLSearchParams(location.search).get('sso');
+      if (SSO_RESULTS[result]) { status.textContent = SSO_RESULTS[result]; history.replaceState(null, '', location.pathname + location.hash); }
+      $('home-sso-list').replaceChildren(...data.linked.map(item => {
+        const li = document.createElement('li');
+        const name = document.createElement('strong'); name.textContent = item.provider_label;
+        const detail = document.createElement('span'); detail.className = 'small mut'; detail.textContent = item.label ? ' ' + item.label : '';
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn ghost sm'; remove.textContent = 'Unlink';
+        remove.onclick = async () => {
+          if (!confirm('Unlink ' + item.provider_label + '? You can link it again later.')) return;
+          try { await KEV.api('/api/access/oidc/unlink', {body: {id: item.id}}); location.reload(); }
+          catch (error) { status.textContent = error.message || 'Could not unlink.'; }
+        };
+        li.append(name, detail, ' ', remove);
+        return li;
+      }));
+      const linked = new Set(data.linked.map(item => item.provider));
+      $('home-sso-buttons').replaceChildren(...(data.may_link ? data.providers.filter(p => !linked.has(p.id)) : []).map(provider => {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.textContent = 'Link ' + provider.label;
+        button.onclick = async () => {
+          button.disabled = true; status.textContent = '';
+          try { const reply = await KEV.api('/api/access/oidc/link', {body: {provider: provider.id}}); location.assign(reply.url); }
+          catch (error) { status.textContent = error.message || 'Could not start linking.'; button.disabled = false; }
+        };
+        return button;
+      }));
+      if (!data.may_link && data.providers.some(p => !linked.has(p.id))) status.textContent = status.textContent || 'Sign in with one of your passkeys to link single sign-on.';
+      $('home-sso').hidden = false;
+    }
+
     const STAFF = ['admin', 'organizer', 'scoring', 'registration', 'judge'];
     function renderPassword(me) {
       if (KEV.profile.token || me.account_id === 'owner-recovery' || ['participant_qr', 'setup'].includes(me.assurance)) return;
@@ -178,6 +224,7 @@
         return;
       }
       await renderPasskeys(me);
+      await renderSso(me);
       renderPassword(me);
       if (!dashboards.length) {
         if (me.passkey_required) { $('home-title').textContent = 'Welcome, ' + (me.account_label || me.label); $('home-status').textContent = ''; return; }

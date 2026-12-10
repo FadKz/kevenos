@@ -35,7 +35,8 @@ Staff and judges can be invited with one-time links, and anyone with an email ad
 on their account can sign in with an email code when mail is configured. See
 [`docs/INVITES.md`](docs/INVITES.md). Name the first Admin with `KEVENOS_ADMIN_EMAIL`; recovery
 and the retirement of the `KEVENOS_PASSWORD` sign-in are in
-[`docs/ADMIN-SETUP.md`](docs/ADMIN-SETUP.md).
+[`docs/ADMIN-SETUP.md`](docs/ADMIN-SETUP.md). Single sign-on with Google, Microsoft Entra ID
+or Authentik is optional; see [`docs/SSO.md`](docs/SSO.md).
 
 ## Optional integrations
 

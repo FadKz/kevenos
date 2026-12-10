@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Optional single sign-on with Google, Microsoft Entra ID (one tenant) and Authentik
+  (OpenID Connect, code flow with PKCE). There is no self-registration: a provider account
+  signs in only once it is linked, from Home or on a first sign-in through an email
+  address an Admin saved and the provider vouches for. Admin can see and remove links.
+  `KEVENOS_SSO_REQUIRED=1` turns off password and email-code sign-in for staff. Single
+  sign-on never replaces the Admin passkey. See `docs/SSO.md`. New dependency: `joserfc`.
+
 - Staff and judge passwords are now a fallback that only the person knows. Admin no
   longer chooses, generates, shows or emails them: creating a staff account gives an
   invite link, Reset becomes **Clear password**, and Show password is gone for staff.

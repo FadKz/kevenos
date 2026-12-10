@@ -133,11 +133,11 @@ def guard(s,h,path,body=None):
         return False
     if role=='desk' or ident.get('impersonation') and role not in ('organizer','scoring'):return False
     if role=='home':
-        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout','/api/access/password') or path.startswith('/api/access/passkeys'):return False
+        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout','/api/access/password') or path.startswith(('/api/access/passkeys','/api/access/oidc')):return False
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if ident.get('impersonation') and path in ('/api/access/impersonate','/api/access/impersonate/end'):return False
     common={'/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/help','/api/event','/api/access/logout','/api/access/password'}
-    if path in common or path.startswith('/api/resources/') or path.startswith('/api/access/passkeys'):return False
+    if path in common or path.startswith(('/api/resources/','/api/access/passkeys','/api/access/oidc')):return False
     if role=='home':
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if role not in ('organizer','scoring'):return False
@@ -268,6 +268,7 @@ def handle(s,h,path,body=None):
                 for a in db.execute('SELECT * FROM person_accounts WHERE active=1 ORDER BY label').fetchall():
                     rows.append(dict(a,account_type=account_type(s,a['id']),grants=grants(s,a['id']),credentials=[dict(c) for c in db.execute('SELECT id,label,role,active,last_used FROM access_credentials WHERE account_id=?',(a['id'],))],
                         passkeys=db.execute("SELECT count(*) FROM account_identities WHERE account_id=? AND kind='passkey'",(a['id'],)).fetchone()[0],
+                        sso=[s.oidc.describe(r) for r in db.execute("SELECT id,issuer,label,data,created,last_used FROM account_identities WHERE account_id=? AND kind='oidc' ORDER BY created",(a['id'],))],
                         invite_expires=auth_store.challenge_expiry(db,'invite',a['id'])))
                 h.send(200,{'accounts':rows,'roles':[dict(id=r,label=ROLES[r][0]) for r in ORDER],'mail':s.event_mail.configured()});return True
             aid=body.get('id');a=db.execute('SELECT * FROM person_accounts WHERE id=? AND active=1',(aid,)).fetchone()
@@ -320,6 +321,9 @@ def handle(s,h,path,body=None):
                 if email and db.execute("SELECT 1 FROM person_accounts WHERE email=? AND active=1 AND id<>?",(email,aid)).fetchone():
                     raise ValueError('This email address already belongs to another account.')
                 db.execute('UPDATE person_accounts SET email=? WHERE id=?',(email,aid))
+            elif body.get('action')=='unlink-sso':
+                removed=db.execute("DELETE FROM account_identities WHERE id=? AND account_id=? AND kind='oidc'",(str(body.get('identity_id','')),aid))
+                if removed.rowcount!=1:raise ValueError('That linked sign-in was not found.')
             elif body.get('action')=='reset-passkeys':
                 # For a lost device or a changed public address. The person signs in with
                 # their password and adds a passkey again.

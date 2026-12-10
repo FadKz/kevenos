@@ -31,6 +31,9 @@ KEV.accounts = {
       (staff ? '<form id="kevenos-account-invite"><p class="small mut">An invite link signs this person in once, lets them add a passkey and set their own password.</p>' +
         (mail && account.email ? '<label><input type="checkbox" name="send" checked> Email it to ' + esc(account.email) + '</label>' : '') +
         '<button class="btn" type="submit">Create invite link</button><div data-invite-result role="status"></div><p role="alert" data-error></p></form>' : '') +
+      (account.sso || []).map(item => '<details><summary>Linked: ' + esc(item.provider_label) + (item.label ? ' (' + esc(item.label) + ')' : '') + '</summary>' +
+        '<form class="kevenos-account-sso" data-identity="' + esc(item.id) + '"><p>Unlinking stops this single sign-on account from signing in as this person and signs them out.</p>' +
+        reason + '<button class="btn bad" type="submit">Unlink</button><p role="alert" data-error></p></form></details>').join('') +
       (account.passkeys ? '<details><summary>Remove all passkeys</summary><form id="kevenos-account-passkeys"><p>Use this when a device is lost or the event address changed. The person is signed out and adds a passkey again after signing in with an invite, email code or password.</p>' +
         reason + '<button class="btn bad" type="submit">Remove passkeys</button><p role="alert" data-error></p></form></details>' : '') +
       '</section>';
@@ -183,6 +186,7 @@ KEV.accounts = {
     if (emailForm) emailForm.onsubmit = submit(emailForm,()=>({action:'email',email:emailForm.elements.namedItem('email').value.trim()}));
     const resetForm = editor.querySelector('#kevenos-account-passkeys');
     if (resetForm) resetForm.onsubmit = submit(resetForm,()=>({action:'reset-passkeys'}));
+    editor.querySelectorAll('.kevenos-account-sso').forEach(form => {form.onsubmit = submit(form,()=>({action:'unlink-sso',identity_id:form.dataset.identity}));});
     const inviteForm = editor.querySelector('#kevenos-account-invite');
     if (inviteForm) inviteForm.onsubmit = async event => {
       event.preventDefault();

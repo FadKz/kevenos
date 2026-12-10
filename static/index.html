@@ -25,6 +25,11 @@
         <button class="btn" id="continue" type="submit">Sign in</button>
         <p id="signin-error" class="event-form-error" role="alert"></p>
       </form>
+      <div id="sso-signin" hidden>
+        <p class="small mut">Or sign in with your organization account.</p>
+        <div id="sso-buttons" class="row"></div>
+        <p id="sso-error" class="event-form-error" role="alert"></p>
+      </div>
       <div id="passkey-signin" hidden>
         <p class="small mut">Or use a passkey saved on this device or your phone.</p>
         <button class="btn ghost" id="passkey-continue" type="button">Sign in with a passkey</button>
@@ -61,7 +66,7 @@
       try{
         await KEV.api('/api/access/login',{body:{password:$('password').value}});
         $('password').value='';location.replace('/home');
-      }catch(error){$('signin-error').textContent=error.status===403?'That password did not match. Check it and try again.':error.status?error.message:'Cannot reach the event. Try again.';$('password').select();}
+      }catch(error){$('signin-error').textContent=error.status===403?(error.message||'That password did not match. Check it and try again.'):error.status?error.message:'Cannot reach the event. Try again.';$('password').select();}
       finally{signingIn=false;$('continue').disabled=false;}
     };
     $('passkey-signin').hidden=!(KEV.profile.hosted && KEV.passkeys.supported);
@@ -72,7 +77,25 @@
       finally{signingIn=false;$('passkey-continue').disabled=false;}
     };
     let emailFlow='';
-    if(KEV.profile.hosted)KEV.api('/api/access/methods').then(methods=>{$('email-signin').hidden=!methods.email;}).catch(()=>{});
+    const SSO_MESSAGES={'not-linked':'That account is not linked to anyone at this event. Ask the event Admin for an invite.',
+      expired:'That sign-in took too long or was opened in another browser. Try again.',
+      cancelled:'Sign-in was cancelled.',failed:'Sign-in with that provider did not work. Try again, or use another way to sign in.'};
+    const ssoResult=new URLSearchParams(location.search).get('sso');
+    if(ssoResult && SSO_MESSAGES[ssoResult]){$('sso-error').textContent=SSO_MESSAGES[ssoResult];history.replaceState(null,'',location.pathname);}
+    function renderSso(providers){
+      $('sso-buttons').replaceChildren(...providers.map(provider=>{
+        const button=document.createElement('button');
+        button.type='button';button.className='btn ghost';button.textContent='Continue with '+provider.label;
+        button.onclick=async()=>{
+          if(signingIn)return;signingIn=true;button.disabled=true;$('sso-error').textContent='';
+          try{const result=await KEV.api('/api/access/oidc/start',{body:{provider:provider.id}});location.assign(result.url);}
+          catch(error){$('sso-error').textContent=error.status?error.message:'Cannot reach the event. Try again.';signingIn=false;button.disabled=false;}
+        };
+        return button;
+      }));
+      $('sso-signin').hidden=!providers.length;
+    }
+    if(KEV.profile.hosted)KEV.api('/api/access/methods').then(methods=>{$('email-signin').hidden=!methods.email;renderSso(methods.sso||[]);}).catch(()=>{});
     $('email-start').onsubmit=async event=>{
       event.preventDefault();$('email-error').textContent='';$('email-send').disabled=true;
       try{const result=await KEV.api('/api/access/email/start',{body:{email:$('email-address').value}});emailFlow=result.flow;

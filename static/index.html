@@ -25,12 +25,18 @@
         <button class="btn" id="continue" type="submit">Sign in</button>
         <p id="signin-error" class="event-form-error" role="alert"></p>
       </form>
+      <div id="passkey-signin" hidden>
+        <p class="small mut">Or use a passkey saved on this device or your phone.</p>
+        <button class="btn ghost" id="passkey-continue" type="button">Sign in with a passkey</button>
+        <p id="passkey-error" class="event-form-error" role="alert"></p>
+      </div>
       <button class="btn ghost" id="local-signout" type="button" data-nav-signout hidden>Sign out</button>
       <p class="small mut event-privacy">Admins can see sign-ins, IP addresses, available country information and site activity for 30 days.</p>
 
     </section>
   </main>
   <script src="/static/common.js"></script>
+  <script src="/static/passkeys.js"></script>
   <script>
     const $ = id => document.getElementById(id);
     let signingIn=false;
@@ -41,6 +47,13 @@
         $('password').value='';location.replace('/home');
       }catch(error){$('signin-error').textContent=error.status===403?'That password did not match. Check it and try again.':error.status?error.message:'Cannot reach the event. Try again.';$('password').select();}
       finally{signingIn=false;$('continue').disabled=false;}
+    };
+    $('passkey-signin').hidden=!(KEV.profile.hosted && KEV.passkeys.supported);
+    $('passkey-continue').onclick=async()=>{
+      if(signingIn)return;signingIn=true;$('passkey-continue').disabled=true;$('passkey-error').textContent='';
+      try{await KEV.passkeys.signIn();location.replace('/home');}
+      catch(error){$('passkey-error').textContent=KEV.passkeys.message(error);}
+      finally{signingIn=false;$('passkey-continue').disabled=false;}
     };
     async function resumeSession(){
       try{

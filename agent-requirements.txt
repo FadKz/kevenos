@@ -6,3 +6,4 @@ qrcode==8.2
 cryptography==50.0.2
 pywebpush==2.5.0
 psycopg[binary]==3.3.9
+webauthn==3.0.1

@@ -16,6 +16,7 @@ import database
 import event_access
 import public_origin
 import auth_store
+import passkeys
 import event_mail
 import event_workspace
 import agent_api
@@ -1897,6 +1898,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if registration_desk.handle(sys.modules[__name__], self, path):
                 return
+            if passkeys.handle_get(sys.modules[__name__], self, path):
+                return
             if event_access.handle_get(sys.modules[__name__], self, path, q):
                 return
             if path == "/event":
@@ -2071,7 +2074,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403, {'error': 'Use this site to submit changes.'})
             if hosted() and 'application/json' not in self.headers.get('Content-Type', ''):
                 return self.send(415, {'error': 'Use JSON for this request.'})
-            identity_only = path in ("/api/access/login", "/api/access/logout", "/api/site-login", "/api/site-logout", "/api/role-logout", "/api/login", registration_desk.REDEEM)
+            identity_only = path in ("/api/access/login", "/api/access/logout", "/api/site-login", "/api/site-logout", "/api/role-logout", "/api/login", registration_desk.REDEEM) + passkeys.SIGN_IN_PATHS
             if WORKSPACE and not identity_only and self.headers.get("X-Event-Context") != WORKSPACE.context:
                 return self.send(409, {"code": "workspace_changed", "error": "Event data changed. Reload this page before submitting changes."})
             try:
@@ -2126,6 +2129,8 @@ class Handler(BaseHTTPRequestHandler):
             if registration_desk.handle(sys.modules[__name__], self, path, b):
                 return
             if event_access.handle_post(sys.modules[__name__], self, path, b):
+                return
+            if passkeys.handle_post(sys.modules[__name__], self, path, b):
                 return
             if path == "/api/site-login":
                 if throttled(ip_addr):

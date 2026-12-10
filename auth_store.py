@@ -11,6 +11,7 @@ HMAC digests under the session secret.
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import time
@@ -184,3 +185,8 @@ def identities(db, account_id):
 
 def remove_identities(db, account_id):
     db.execute('DELETE FROM account_identities WHERE account_id=?', (account_id,))
+
+
+def admin_passkey_required():
+    """KEVENOS_ADMIN_PASSKEY_REQUIRED=1: the Admin dashboard needs a passkey session."""
+    return os.environ.get('KEVENOS_ADMIN_PASSKEY_REQUIRED') == '1'

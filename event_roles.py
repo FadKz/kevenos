@@ -5,6 +5,7 @@ import sqlite3
 import database
 from contextlib import closing
 import time
+import auth_store
 
 ROLES = {
  'guest': ('Event information','/guest'), 'participant': ('My Event','/participant'),
@@ -70,6 +71,11 @@ def enrich(s,out,c):
     if not account or out.get('account_revision',0) not in (0,account['revision']): return None
     out.update(account_id=aid,account_label=account['label'],account_revision=account['revision'],
                grants=grants(s,aid,out.get('assurance','password')))
+    if s.hosted() and auth_store.admin_passkey_required() and out.get('assurance')!='passkey' and any(g['role']=='admin' for g in out['grants']):
+        # Admin needs a passkey sign-in. Other roles of the account stay available.
+        out['grants']=[g for g in out['grants'] if g['role']!='admin']
+        out['passkey_required']=True
+        if out['role']=='admin':out['role']='home'
     return out
 
 
@@ -107,7 +113,7 @@ def select(s,headers,parent):
 
 def guard(s,h,path,body=None):
     if not s.hosted() or not path.startswith('/api/'):return False
-    if path in ('/api/access/login','/api/access/logout', '/api/access/registration-link'):return False
+    if path in ('/api/access/login','/api/access/logout', '/api/access/registration-link','/api/access/passkeys/login/options','/api/access/passkeys/login'):return False
     parent=s.event_access.root_session(s,h.headers)
     ident=s.event_access.session(s,h.headers)
     if h.headers.get('X-Dashboard') and parent and not ident:
@@ -126,11 +132,11 @@ def guard(s,h,path,body=None):
         return False
     if role=='desk' or ident.get('impersonation') and role not in ('organizer','scoring'):return False
     if role=='home':
-        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout'):return False
+        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout') or path.startswith('/api/access/passkeys'):return False
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if ident.get('impersonation') and path in ('/api/access/impersonate','/api/access/impersonate/end'):return False
     common={'/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/help','/api/event','/api/access/logout'}
-    if path in common or path.startswith('/api/resources/'):return False
+    if path in common or path.startswith('/api/resources/') or path.startswith('/api/access/passkeys'):return False
     if role=='home':
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if role not in ('organizer','scoring'):return False
@@ -299,6 +305,8 @@ def handle(s,h,path,body=None):
                 protect_quiz_link(s, (aid, source))
                 revoke_sessions(db,source)
                 db.execute('UPDATE account_grants SET account_id=? WHERE account_id=?',(aid,source))
+                # A passkey proves the source person only; it must never unlock the retained account.
+                db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='passkey'",(source,))
                 db.execute('UPDATE account_identities SET account_id=? WHERE account_id=?',(aid,source))
                 db.execute('UPDATE access_credentials SET active=0,password_box=NULL WHERE account_id=?',(source,))
                 db.execute('UPDATE person_accounts SET active=0,revision=revision+1 WHERE id=?',(source,))
@@ -308,6 +316,10 @@ def handle(s,h,path,body=None):
                 if email and db.execute("SELECT 1 FROM person_accounts WHERE email=? AND active=1 AND id<>?",(email,aid)).fetchone():
                     raise ValueError('This email address already belongs to another account.')
                 db.execute('UPDATE person_accounts SET email=? WHERE id=?',(email,aid))
+            elif body.get('action')=='reset-passkeys':
+                # For a lost device or a changed public address. The person signs in with
+                # their password and adds a passkey again.
+                db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='passkey'",(aid,))
             else:raise ValueError('Choose an account action.')
             db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?',(aid,))
             revoke_sessions(db,aid)

@@ -25,7 +25,7 @@ async function hosted(method, pathname, body, jar, extra = {}) {
 async function load(file, urlPath, tokens, jar, fetchOverride) {
   const response = await (jar ? hosted('GET', urlPath, undefined, jar) : bridge('GET', urlPath));
   let html = Buffer.from(response.bytes, 'base64').toString('utf8');
-  html = html.replace(/<script src="\/static\/(common\.js|accounts\.js|agenda\.js|participant-workspace\.js)"><\/script>/g,
+  html = html.replace(/<script src="\/static\/(common\.js|passkeys\.js|accounts\.js|agenda\.js|participant-workspace\.js)"><\/script>/g,
     (_, script) => '<script>' + fs.readFileSync(path.join(ROOT, 'static', script), 'utf8') + '</script>');
   if (urlPath === '/organizer') html = html.replace(/<script src="\/static\/(event-operations\.js|participant-desk\.js)"><\/script>/g,
     (_, script) => '<script>' + fs.readFileSync(path.join(ROOT, 'static', script), 'utf8') + '</script>');

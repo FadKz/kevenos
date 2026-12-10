@@ -21,9 +21,21 @@
       <p id="home-announcement" hidden></p>
     </section>
     <section id="home-dashboards" aria-label="Your dashboards" hidden></section>
+    <section id="home-passkeys" class="role-passkeys" aria-labelledby="home-passkeys-title" hidden>
+      <h2 id="home-passkeys-title">Passkeys</h2>
+      <p id="home-passkeys-note">Sign in with your fingerprint, face or device PIN instead of a password.</p>
+      <ul id="home-passkeys-list"></ul>
+      <form id="home-passkeys-add">
+        <label for="home-passkey-name">Name for the new passkey</label>
+        <input id="home-passkey-name" maxlength="60" placeholder="My laptop" autocomplete="off">
+        <button class="btn" id="home-passkey-create" type="submit">Add a passkey</button>
+      </form>
+      <p id="home-passkeys-status" role="status"></p>
+    </section>
     <p id="home-help" class="role-help-note" hidden>Ask the Event Desk if you need help with your password or event access.</p>
   </main>
   <script src="/static/common.js"></script>
+  <script src="/static/passkeys.js"></script>
   <script>
     const $ = id => document.getElementById(id);
     const details = {
@@ -77,6 +89,43 @@
       $('home-next').hidden = !title && !announcement;
     }
 
+    async function renderPasskeys(me) {
+      if (KEV.profile.token || me.account_id === 'owner-recovery' || me.role === 'guest') return;
+      let data;
+      try { data = await KEV.passkeys.list(); } catch (error) { return; }
+      if (!data.available) return;
+      const items = data.passkeys.map(p => '<li data-id="' + KEV.esc(p.id) + '"><strong>' + KEV.esc(p.label) + '</strong> <span class="small mut">' +
+        (p.last_used ? 'last used ' + new Date(p.last_used * 1000).toLocaleDateString() : 'not used yet') + '</span> ' +
+        '<button class="btn ghost" type="button" data-action="rename">Rename</button> <button class="btn ghost" type="button" data-action="remove">Remove</button></li>');
+      $('home-passkeys-list').innerHTML = items.join('');
+      const change = data.passkeys.length && !data.session_passkey;
+      $('home-passkeys-note').textContent = me.passkey_required ?
+        'Admin needs a passkey sign-in. ' + (data.passkeys.length ? 'Sign out and sign in with your passkey to open Admin.' : 'Add a passkey to open Admin.') :
+        change ? 'Sign in with one of your passkeys to add, rename or remove passkeys.' :
+        'Sign in with your fingerprint, face or device PIN instead of a password.';
+      $('home-passkeys-add').hidden = change || !KEV.passkeys.supported || me.assurance === 'participant_qr';
+      if (me.assurance === 'participant_qr' && !data.passkeys.length) $('home-passkeys-note').textContent = 'Sign in with your password to add a passkey.';
+      $('home-passkeys-list').querySelectorAll('button').forEach(b => b.hidden = change);
+      $('home-passkeys').hidden = false;
+    }
+
+    $('home-passkeys-add').onsubmit = async event => {
+      event.preventDefault(); $('home-passkey-create').disabled = true; $('home-passkeys-status').textContent = '';
+      try {
+        await KEV.passkeys.add($('home-passkey-name').value.trim());
+        $('home-passkey-name').value = ''; location.reload();
+      } catch (error) { $('home-passkeys-status').textContent = KEV.passkeys.message(error); }
+      finally { $('home-passkey-create').disabled = false; }
+    };
+    $('home-passkeys-list').onclick = async event => {
+      const button = event.target.closest('button'); if (!button) return;
+      const id = button.closest('li').dataset.id, action = button.dataset.action;
+      const body = {action, id};
+      if (action === 'rename') { const label = prompt('New name for this passkey'); if (!label) return; body.label = label; }
+      try { await KEV.passkeys.manage(body); location.reload(); }
+      catch (error) { $('home-passkeys-status').textContent = KEV.passkeys.message(error); }
+    };
+
     async function start() {
       if (!KEV.profile.hosted) { location.replace('/'); return; }
       const me = await KEV.profile.mount({onEnd: clearHome});
@@ -90,8 +139,12 @@
         if (destination.length) renderDashboards(me, destination);
         return;
       }
-      if (!dashboards.length) { clearHome('Ask the Event Desk to check your role assignments.'); return; }
-      if (dashboards.length === 1 && dashboards[0].role === 'participant') { location.replace(dashboards[0].url); return; }
+      await renderPasskeys(me);
+      if (!dashboards.length) {
+        if (me.passkey_required) { $('home-title').textContent = 'Welcome, ' + (me.account_label || me.label); $('home-status').textContent = ''; return; }
+        clearHome('Ask the Event Desk to check your role assignments.'); return;
+      }
+      if (dashboards.length === 1 && dashboards[0].role === 'participant' && location.hash !== '#passkeys') { location.replace(dashboards[0].url); return; }
       $('home-title').textContent = me.account_label || me.label ? 'Welcome, ' + (me.account_label || me.label) : 'Welcome';
       $('home-status').textContent = '';
       renderDashboards(me, dashboards);

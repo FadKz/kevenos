@@ -353,6 +353,7 @@ def session_info(r):
             'account_id':r.get('account_id'),'account_label':r.get('account_label',r['label']),
             'dashboard':r.get('dashboard',r['role']),'dashboards':event_roles.dashboards(r),
             'account_revision':r.get('account_revision'),
+            'assurance':r.get('assurance'),'passkey_required':bool(r.get('passkey_required')),
             **({'draft_key':r['draft_key']} if r.get('draft_key') else {})}
 
 
@@ -360,7 +361,7 @@ def mint_session(s, role, cid, label, station=0, assurance="password"):
     token = secrets.token_urlsafe(32)
     c=auth_db(s).execute('SELECT account_id FROM access_credentials WHERE id=?',(cid,)).fetchone()
     staff=bool(c and auth_db(s).execute("SELECT 1 FROM account_grants WHERE account_id=? AND role IN ('admin','organizer','scoring','registration')",(c['account_id'],)).fetchone())
-    ttl = s.ORGANISER_TTL if assurance=='password' and (staff or role in ('admin','desk','registration')) else 24*3600
+    ttl = s.ORGANISER_TTL if assurance in ('password','passkey') and (staff or role in ('admin','desk','registration')) else 24*3600
     auth_db(s).execute('DELETE FROM role_sessions WHERE expires<=?',(time.time(),))
     auth_db(s).execute('INSERT INTO role_sessions(digest,role,station,judge,expires,credential_id,legacy_gate,dataset) VALUES(?,?,?,?,?,?,0,?)',
                  (s.credential_digest(token),role,station,label,time.time()+ttl,cid,credential_dataset(s,role)))
@@ -674,7 +675,9 @@ def handle_post(s,h,path,b):
         result=session_info(signed)|{'ok':True}
         if requested is None:
             result['next']='/home'
-        if role=='admin' and requested is not None and requested!='admin':
+        if signed.get('passkey_required'):
+            result['next']='/home'
+        elif role=='admin' and requested is not None and requested!='admin':
             result['next']='/registration' if requested=='registration' else '/admin?view='+requested+'#profiles'
         h._response_access_context=result['context']
         h.send(200,result,extra={'Set-Cookie':access_cookie(s,token,ttl)}); return True

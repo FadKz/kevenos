@@ -29,6 +29,9 @@ Other devices must use HTTPS. `KEVENOS_PUBLIC_URL` must be an `https://` address
 (plain `http://` only for `localhost`); without one, a local kit answers only on the
 computer it runs on. Venue options are in [`docs/HTTPS.md`](docs/HTTPS.md).
 
+Hosted events support passkey sign-in, and `KEVENOS_ADMIN_PASSKEY_REQUIRED=1` limits
+Admin to passkey sessions. See [`docs/PASSKEYS.md`](docs/PASSKEYS.md).
+
 ## Optional integrations
 
 - Mail: any SMTP provider on port 587, 2525 or 465 with verified TLS

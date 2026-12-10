@@ -32,6 +32,20 @@
       </form>
       <p id="home-passkeys-status" role="status"></p>
     </section>
+    <section id="home-password" class="role-passkeys" aria-labelledby="home-password-title" hidden>
+      <h2 id="home-password-title">Password</h2>
+      <p>Choose your own password as a fallback for when you cannot use a passkey. Nobody else can see it, Admin included. Saving it signs you out on your other devices.</p>
+      <form id="home-password-form">
+        <label for="home-password-current" id="home-password-current-label">Current password</label>
+        <input id="home-password-current" type="password" maxlength="128" autocomplete="current-password">
+        <label for="home-password-new">New password (12 or more characters)</label>
+        <input id="home-password-new" type="password" minlength="12" maxlength="128" autocomplete="new-password" required>
+        <label for="home-password-confirm">Type the new password again</label>
+        <input id="home-password-confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required>
+        <button class="btn" id="home-password-save" type="submit">Save password</button>
+      </form>
+      <p id="home-password-status" role="status"></p>
+    </section>
     <p id="home-help" class="role-help-note" hidden>Ask the Event Desk if you need help with your password or event access.</p>
   </main>
   <script src="/static/common.js"></script>
@@ -126,6 +140,30 @@
       catch (error) { $('home-passkeys-status').textContent = KEV.passkeys.message(error); }
     };
 
+    const STAFF = ['admin', 'organizer', 'scoring', 'registration', 'judge'];
+    function renderPassword(me) {
+      if (KEV.profile.token || me.account_id === 'owner-recovery' || ['participant_qr', 'setup'].includes(me.assurance)) return;
+      if (!me.passkey_required && !(me.dashboards || []).some(d => STAFF.includes(d.role))) return;
+      const needsCurrent = me.assurance === 'password';
+      $('home-password-current').hidden = $('home-password-current-label').hidden = !needsCurrent;
+      $('home-password-current').required = needsCurrent;
+      $('home-password').hidden = false;
+      $('home-password-form').onsubmit = async event => {
+        event.preventDefault();
+        const status = $('home-password-status'), password = $('home-password-new').value;
+        if (password !== $('home-password-confirm').value) { status.textContent = 'The two new passwords do not match.'; return; }
+        $('home-password-save').disabled = true; status.textContent = '';
+        try {
+          await KEV.api('/api/access/password', {body: {password, ...(needsCurrent ? {current: $('home-password-current').value} : {})}});
+          event.target.reset();
+          status.textContent = 'Password saved. Your other devices were signed out.';
+        } catch (error) {
+          status.textContent = error.message || 'The password could not be saved.';
+          if (error.status === 400 && /signed out/.test(error.message || '')) setTimeout(() => location.replace('/'), 2500);
+        } finally { $('home-password-save').disabled = false; }
+      };
+    }
+
     async function start() {
       if (!KEV.profile.hosted) { location.replace('/'); return; }
       const me = await KEV.profile.mount({onEnd: clearHome});
@@ -140,6 +178,7 @@
         return;
       }
       await renderPasskeys(me);
+      renderPassword(me);
       if (!dashboards.length) {
         if (me.passkey_required) { $('home-title').textContent = 'Welcome, ' + (me.account_label || me.label); $('home-status').textContent = ''; return; }
         clearHome('Ask the Event Desk to check your role assignments.'); return;

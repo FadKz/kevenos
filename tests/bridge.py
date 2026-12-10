@@ -37,7 +37,11 @@ for line in sys.stdin:
         headers["X-Site"] = S.site_token()
     if message.get("token"):
         headers["X-Token"] = message["token"]
-    with patch.dict(os.environ, {"KEVENOS_HOSTED": "1" if hosted else "0", "KEVENOS_GATEWAY_ENABLED": "0"}):
+    # Hosted requests use the same event address as the test pages, so invite links work.
+    environment = {"KEVENOS_HOSTED": "1" if hosted else "0", "KEVENOS_GATEWAY_ENABLED": "0"}
+    if hosted:
+        environment["KEVENOS_PUBLIC_URL"] = "https://event.example.com"
+    with patch.dict(os.environ, environment):
         code, body, headers = request(
             message["method"], message["path"], message.get("body"),
             message.get("cookie", ""), headers, auto_context=not message.get("browser", False),

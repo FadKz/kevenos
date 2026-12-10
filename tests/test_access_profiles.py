@@ -63,7 +63,7 @@ class AccessProfiles(unittest.TestCase):
     def issue(self, role, **fields):
         value, _ = self.request('POST', '/api/admin/credentials',
             {'action': 'create', 'role': role, 'label': 'Synthetic ' + role, **fields}, self.admin)
-        return value
+        return access.with_test_password(value)
 
     def profile(self, role, mode='preview', **fields):
         value, _ = self.request('POST', '/api/access/impersonate',
@@ -97,7 +97,9 @@ class AccessProfiles(unittest.TestCase):
 
     def test_managed_judge_password_binds_station_and_reset_revokes(self):
         issued = self.issue('judge', station=3)
-        self.assertIn('issuance_grant', issued)
+        # Staff passwords are never issued, so there is nothing to share.
+        self.assertTrue(issued['hashed_only'])
+        self.assertNotIn('issuance_grant', issued)
         cookie = self.login('judge', issued['password'], station=1)
         me, _ = self.request('GET', '/api/access/me', cookie=cookie)
         self.assertEqual((me['role'], me['station'], me['next']), ('judge', 3, '/judge/3'))
@@ -107,7 +109,11 @@ class AccessProfiles(unittest.TestCase):
         self.request('POST', '/api/access/login', {'role':'desk', 'password':issued['password']}, status=403)
         reset, _ = self.request('POST', '/api/admin/credentials', {'action':'reset', 'id':issued['credential']['id']}, self.admin)
         self.request('GET', '/api/state', cookie=cookie, context=False, status=401)
-        renewed = self.login('judge', reset['password'])
+        # Reset clears a staff password: nothing is returned and the old one stops working.
+        self.assertIsNone(reset['password'])
+        self.assertTrue(reset['cleared'])
+        self.request('POST', '/api/access/login', {'role': 'judge', 'password': issued['password']}, status=403)
+        renewed = self.login('judge', access.give_test_password(issued['credential']['id']))
         new, _ = self.request('GET', '/api/access/me', cookie=renewed)
         # Rotation creates a new authority revision; old outboxes cannot replay.
         self.assertNotEqual(new['draft_key'], me['draft_key'])

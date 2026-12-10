@@ -176,20 +176,24 @@ class Registration(unittest.TestCase):
         self.f.get(PATH, cookie=participant, status=403)
         self.f.post(PATH, {'action':'issue','pair':1,'member':1}, cookie=participant, status=403)
 
-    def test_registration_password_is_created_live_and_revealable_in_rehearsal(self):
+    def test_registration_password_is_created_live_and_never_revealed(self):
         credentials = '/api/admin/credentials'
         issued, _ = self.f.post(credentials, {'action': 'create', 'role': 'registration',
                                              'label': 'Rehearsal Registration Desk'}, cookie=self.f.admin)
+        self.assertIsNone(issued['password'])
+        self.assertNotIn('issuance_grant', issued)
         cid = issued['credential']['id']
+        self.f.post(credentials, {'action': 'create', 'role': 'registration', 'label': 'Chosen by Admin',
+                                  'password': 'Admin-chosen-password'}, cookie=self.f.admin, status=400)
+        issued['password'] = workspace.access.give_test_password(cid)
         self.f.switch('rehearsal')
         self.f.post(credentials, {'action':'create','role':'registration','label':'Rejected shared change'},cookie=self.f.admin,status=409)
         desk = self.f.login(issued['password'])
         reveal = {'action': 'reveal', 'id': cid}
         self.f.post(credentials, reveal, cookie=desk, status=403)
         self.f.post(credentials, reveal, status=401)
-        current, headers = self.f.post(credentials, reveal, cookie=self.f.admin)
-        self.assertEqual(current['password'], issued['password'])
-        self.assertIn('no-store', headers['cache-control'])
+        refused, _ = self.f.post(credentials, reveal, cookie=self.f.admin, status=409)
+        self.assertIn('invite', refused['error'])
         self.assertNotIn(issued['password'], str(self.f.get(credentials, cookie=self.f.admin)[0]))
         self.assertNotIn(issued['password'], str(tuple(S.AUTH_DB.execute(
             'SELECT * FROM access_credentials WHERE id=?', (cid,)).fetchone())))
@@ -199,7 +203,7 @@ class Registration(unittest.TestCase):
         self.f.post(credentials, {'action': 'revoke', 'id': cid}, cookie=self.f.admin)
         self.f.post(credentials, reveal, cookie=self.f.admin, status=404)
 
-    def test_successful_login_makes_hash_only_judge_password_revealable(self):
+    def test_staff_login_never_makes_a_password_revealable(self):
         credentials = '/api/admin/credentials'
         password = self.f.issue('judge', station=1)
         with S.AUTH_DB:
@@ -208,9 +212,10 @@ class Registration(unittest.TestCase):
         reveal = {'action': 'reveal', 'id': row['id']}
         self.f.post(credentials, reveal, cookie=self.f.admin, status=409)
         judge = self.f.login(password)
-        self.assertEqual(self.f.post(credentials, reveal, cookie=self.f.admin)[0]['password'], password)
-        saved = S.AUTH_DB.execute('SELECT id,revision,password_hash FROM access_credentials WHERE id=?', (row['id'],)).fetchone()
-        self.assertEqual(tuple(saved), tuple(row))
+        self.f.post(credentials, reveal, cookie=self.f.admin, status=409)
+        saved = S.AUTH_DB.execute('SELECT id,revision,password_hash,password_box FROM access_credentials WHERE id=?', (row['id'],)).fetchone()
+        self.assertEqual(tuple(saved)[:3], tuple(row))
+        self.assertIsNone(saved['password_box'])
         self.assertEqual(self.f.get('/api/access/me', cookie=judge)[0]['station'], 1)
         self.f.switch('rehearsal')
         self.f.post(credentials, reveal, cookie=self.f.admin, status=404)

@@ -48,7 +48,7 @@ class ScopedAccess(unittest.TestCase):
         c, reply = self.call('POST', '/api/admin/credentials',
                              {'action': 'create', 'role': 'judge', 'station': station, 'label': judge}, self.admin)
         self.assertEqual(c, 200, reply)
-        return reply
+        return A.with_test_password(reply)
 
     def test_judge_password_has_server_bound_station_role_and_revocation(self):
         self.assertEqual(self.call('POST', '/api/login', {'role': 'judge', 'station': 1, 'name': 'Example Judge'})[0], 410)
@@ -71,7 +71,8 @@ class ScopedAccess(unittest.TestCase):
             self.assertEqual(self.call('GET', '/api/state', cookie=original_cookie)[0], 401)
         status, reset = self.call('POST', '/api/admin/credentials', {'action': 'reset', 'id': issued['credential']['id']}, self.admin)
         self.assertEqual(status, 200, reset)
-        reissued, reissued_cookie = self.login(reset['password'])
+        self.assertIsNone(reset['password'])
+        reissued, reissued_cookie = self.login(A.give_test_password(issued['credential']['id']))
         self.assertNotEqual(original['draft_key'], reissued['draft_key'])
         self.assertNotEqual(original_cookie, reissued_cookie)
         self.assertEqual(self.call('GET', '/api/state', cookie=original_cookie)[0], 401)
@@ -83,7 +84,7 @@ class ScopedAccess(unittest.TestCase):
     def test_organiser_session_expires_and_can_be_revoked(self):
         self.assertEqual(T.call("GET", "/api/desk/state", token=S.token_for("desk"))[0], 401)
         _, issued = self.call('POST', '/api/admin/credentials', {'action': 'create', 'role': 'desk', 'label': 'Event organizer'}, self.admin)
-        _, organizer = self.login(issued['password'])
+        _, organizer = self.login(A.with_test_password(issued)['password'])
         self.assertEqual(self.call('GET', '/api/desk/state', cookie=organizer)[0], 200)
         with patch.object(S.time, 'time', return_value=S.time.time() + S.ORGANISER_TTL + 1):
             self.assertEqual(self.call('GET', '/api/desk/state', cookie=organizer)[0], 401)

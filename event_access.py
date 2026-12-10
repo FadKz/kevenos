@@ -73,6 +73,12 @@ def migrate(db):
     event_profiles.migrate(db)
     event_roles.migrate(db)
     auth_store.migrate(db)
+    # Staff passwords are a hashed-only fallback: forget any reversible copy kept for Admin to show.
+    # Demo logins keep theirs (their passwords are published anyway); chosen ones (b'') never had one.
+    staff = ','.join("'" + role + "'" for role in sorted(STAFF_ROLES))
+    db.execute("UPDATE access_credentials SET password_box=NULL WHERE password_box IS NOT NULL AND length(password_box)>0"
+               " AND id NOT LIKE 'demo-%' AND (role IN (" + staff + ") OR account_id IN"
+               " (SELECT account_id FROM account_grants WHERE role IN (" + staff + ")))")
 
 
 def auth_db(s):
@@ -115,6 +121,20 @@ def seal_password(s, password, cid, revision, dataset):
 # password_box is empty (not NULL) when the person chose the password: never sealed, never shown.
 SELF_CHOSEN_BOX = b''
 SELF_CHOSEN = 'This person chose their own password, so it cannot be shown. Reset it or send an invite instead.'
+# Staff accounts (Admin, organizer, desks, judges) keep only a password hash. Admin cannot
+# choose, show or email their password: staff set it themselves after an invite.
+STAFF_ROLES = event_roles.STAFF | {'desk'}
+STAFF_HASHED_ONLY = 'Staff choose their own password and it is never shown. Send an invite instead.'
+
+
+def hashed_only(s, credential):
+    """True when this credential signs in to a staff account, outside the public demo logins."""
+    if str(credential['id']).startswith('demo-'):
+        return False
+    keys = credential.keys()
+    if 'account_id' in keys and credential['account_id']:
+        return event_roles.account_type(s, credential['account_id']) == 'staff'
+    return credential['role'] in STAFF_ROLES
 
 
 def reveal_password(s, credential):
@@ -219,7 +239,10 @@ def create_credential(s, role, label, pair=0, member=0, password=None, cid=None,
             raise ValueError('Choose a configured judging station.')
     else:
         station = 0
-    password = password if password is not None else secrets.token_urlsafe(12)
+    staff = role in STAFF_ROLES and not demo and not str(cid or '').startswith('demo-')
+    chosen = password is not None
+    # Staff get a password nobody knows until they choose one (or sign in another way).
+    password = password if chosen else secrets.token_urlsafe(32 if staff else 12)
     simple_demo = demo and _demo_passwords() and password == role
     if not isinstance(password,str) or not simple_demo and not (8 if role=='guest' else 10) <= len(password) <= 128:
         raise ValueError('Use a password of 8–128 characters for guests or 10–128 for individual access.')
@@ -232,9 +255,11 @@ def create_credential(s, role, label, pair=0, member=0, password=None, cid=None,
     event_roles.validate_unique(s,dict(role=role,dataset=dataset,station=station,pair=pair,member=member),cid)
     auth_db(s).execute('INSERT INTO access_credentials(id,label,role,pair,member,station,revision,lookup,password_hash,created,dataset,password_box) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                  (cid,label,role,pair,member,station,revision,lookup(s,password),password_hash(password),time.time(),dataset,
-                  seal_password(s, password, cid, revision, dataset)))
+                  None if staff else seal_password(s, password, cid, revision, dataset)))
     event_roles.ensure_account(auth_db(s), auth_db(s).execute('SELECT * FROM access_credentials WHERE id=?',(cid,)).fetchone())
     row = dict(auth_db(s).execute('SELECT '+CREDENTIAL_FIELDS+' FROM access_credentials WHERE id=?',(cid,)).fetchone())
+    if staff and not chosen:
+        return {'credential':row,'password':None,'hashed_only':True}
     return {'credential':row,'password':password}
 
 
@@ -305,7 +330,9 @@ def create_staff(s, body, ident):
     # The original credential role remains for old clients; grants are the
     # authority. Prefer a shared role when this account has shared duties.
     initial = next((g for g in assignments if g['dataset'] == 'global'), assignments[0])
-    result = create_credential(s, initial['role'], body.get('label'), password=body.get('password'), station=initial['station'])
+    if body.get('password') is not None:
+        raise ValueError(STAFF_HASHED_ONLY)
+    result = create_credential(s, initial['role'], body.get('label'), station=initial['station'])
     aid = result['credential']['id']
     db = auth_db(s)
     db.execute('DELETE FROM account_grants WHERE account_id=?', (aid,))
@@ -666,7 +693,7 @@ def handle_post(s,h,path,b):
                 role,cid,label=c['role'],c['id'],c['label']
                 station=c['station']
                 if role:
-                    box = c['password_box'] if c['password_box'] is not None else seal_password(s, pw, cid, c['revision'], c['dataset'])
+                    box = c['password_box'] if c['password_box'] is not None or hashed_only(s, c) else seal_password(s, pw, cid, c['revision'], c['dataset'])
                     auth_db(s).execute('UPDATE access_credentials SET last_used=?,password_box=? WHERE id=?',(time.time(),box,cid))
             elif s.match_secret(pw,s.CFG['password']) and not admin_setup.owner_password_retired(s):
                 role,cid,label='admin','owner-recovery','Owner'
@@ -725,6 +752,8 @@ def handle_post(s,h,path,b):
                                       (str(b.get('id','')), active_dataset(s), active_dataset(s))).fetchone()
                 if not c:
                     h.send(404,{'error':'Active password record not found.'}); return True
+                if hashed_only(s, c):
+                    h.send(409,{'error':STAFF_HASHED_ONLY}); return True
                 try:
                     password = reveal_password(s, c)
                 except ValueError as error:
@@ -753,6 +782,8 @@ def handle_post(s,h,path,b):
             if action=='create-staff':
                 result=create_staff(s,b,ident)
             elif action=='create':
+                if b.get('role') in STAFF_ROLES and b.get('password') is not None:
+                    raise ValueError(STAFF_HASHED_ONLY)
                 result=create_credential(s,b.get('role'),b.get('label'),b.get('pair',0),b.get('member',0),b.get('password'),station=b.get('station',0))
             elif action in ('reset','revoke'):
                 c=auth_db(s).execute('SELECT * FROM access_credentials WHERE id=?',(str(b.get('id','')),)).fetchone()
@@ -768,6 +799,22 @@ def handle_post(s,h,path,b):
                 else:
                     for grant in auth_db(s).execute('SELECT * FROM account_grants WHERE account_id=?',(c['account_id'],)).fetchall():
                         event_roles.validate_unique(s,grant,c['account_id'])
+                    if hashed_only(s,c):
+                        # Clearing a staff password: nobody knows the new one. The person
+                        # signs in with an invite, email code or passkey and sets their own.
+                        if b.get('password') is not None:
+                            raise ValueError(STAFF_HASHED_ONLY)
+                        password=secrets.token_urlsafe(32)
+                        auth_db(s).execute('UPDATE access_credentials SET lookup=?,password_hash=?,password_box=NULL,revision=revision+1,active=1 WHERE id=?',
+                            (lookup(s,password),password_hash(password),c['id']))
+                        auth_db(s).execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?',(c['account_id'],))
+                        row=dict(auth_db(s).execute('SELECT '+CREDENTIAL_FIELDS+' FROM access_credentials WHERE id=?',(c['id'],)).fetchone())
+                        result={'credential':row,'password':None,'hashed_only':True,'cleared':True}
+                        s.audit('admin','credential-cleared',c['id'])
+                        if result.get('credential'):
+                            result['credential'] = credential_view(s,result['credential'])
+                        h._activity_action='credentials-clear'
+                        h.send(200,result); return True
                     # Rotate the retained identity, not its obsolete original assignment.
                     password=b.get('password') if b.get('password') is not None else secrets.token_urlsafe(12)
                     minimum=8 if all(g['role']=='guest' for g in available) else 10

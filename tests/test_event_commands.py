@@ -160,7 +160,7 @@ class EventCommands(unittest.TestCase):
             with self.assertRaisesRegex(E.CommandError, 'rehearsal'):
                 self.call('notifications.send', recipient='a@example.com', subject='Test', message='Test')
             with self.assertRaisesRegex(E.CommandError, 'rehearsal'):
-                self.call('credentials.issue', role='judge', label='Test', station=1, recipient='a@example.com')
+                self.call('credentials.issue', role='participant', pair=1, member=1, recipient='a@example.com')
             secret.assert_not_called()
         practice_context = S.WORKSPACE.context
         self.call('workspace.reset_rehearsal')
@@ -209,12 +209,28 @@ class EventCommands(unittest.TestCase):
         for field in ('secret', 'password', 'view_key', 'anonymous_view_key'):
             self.assertNotIn(field, status)
 
+    def test_staff_passwords_are_never_generated_or_emailed(self):
+        with patch.object(M, 'smtp_password', return_value='synthetic-smtp'), patch.object(M, 'deliver') as delivery:
+            for role, extra in (('judge', {'station': 1, 'label': 'Synthetic judge'}), ('desk', {'label': 'Synthetic organizer'})):
+                with self.assertRaises(E.CommandError) as refused:
+                    self.call('credentials.issue', role=role, recipient='staff@example.com', **extra)
+                self.assertEqual(refused.exception.status, 409)
+                self.assertIn('invite', str(refused.exception))
+            with S.event_access.auth_db(S):
+                judge = S.event_access.create_credential(S, 'judge', 'Synthetic judge', station=1)
+            self.assertIsNone(judge['password'])
+            with self.assertRaises(E.CommandError) as refused:
+                self.call('credentials.reset', id=judge['credential']['id'], recipient='staff@example.com')
+            self.assertEqual(refused.exception.status, 409)
+            delivery.assert_not_called()
+        self.assertEqual(self.read('notifications.deliveries')['total'], 0)
+
     def test_smtp_unavailable_does_not_issue_or_reset_a_password(self):
         with patch.object(M, 'smtp_password', side_effect=OSError), patch.object(M, 'deliver') as delivery:
             with self.assertRaises(E.CommandError) as failure:
-                self.call('credentials.issue', role='judge', station=1, label='Synthetic judge',
-                          recipient='judge@example.com')
+                self.call('credentials.issue', role='participant', pair=1, member=1,
+                          recipient='person@example.com')
             self.assertEqual(failure.exception.status, 503)
             delivery.assert_not_called()
-        self.assertEqual(self.read('credentials.list', role='judge')['total'], 0)
+        self.assertEqual(self.read('credentials.list', role='participant')['total'], 0)
         self.assertEqual(self.read('notifications.deliveries')['total'], 0)

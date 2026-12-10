@@ -233,8 +233,8 @@ class LiveTransition(unittest.TestCase):
         code,_,_=self.fixture.request('POST','/api/access/login',{'password':old['password']},context=None)
         self.assertEqual(code,200)
 
-    def test_retained_staff_password_can_be_shared_after_live_transition(self):
-        import event_access,event_mail,time
+    def test_retained_staff_password_cannot_be_shared_after_live_transition(self):
+        import event_access,event_mail
         self.controller.switch('live','LIVE')
         with S.AUTH_DB:
             issued=event_access.create_credential(S,'participant','Fixture',pair=1,member=1)
@@ -243,16 +243,12 @@ class LiveTransition(unittest.TestCase):
         self.controller.switch('rehearsal','REHEARSAL');self.apply()
         with S.AUTH_DB:
             token=event_access.mint_session(S,'admin','owner-recovery','Owner')
-        # Use the new real session row, not a fabricated grant/issuer.
         ident=dict(S.AUTH_DB.execute("SELECT * FROM role_sessions WHERE credential_id='owner-recovery'").fetchone())
+        # The account now holds a staff role, so its password is hashed-only and never emailed.
         result=event_mail.decorate_issuance(S,ident,{'credential':{'id':aid},'password':issued['password']})
+        self.assertNotIn('issuance_grant',result)
+        with patch.object(event_access,'hashed_only',return_value=False):
+            result=event_mail.decorate_issuance(S,ident,{'credential':{'id':aid},'password':issued['password']})
         body={'credential_id':aid,'password':issued['password'],'issuance_grant':result['issuance_grant']}
         grant=event_mail._grant(S,ident,body)
-        subject,message=event_mail._share_message(S,ident,body,grant)
-        self.assertIn('Registration',message)
-        with S.AUTH_DB:S.AUTH_DB.execute('UPDATE person_accounts SET active=0 WHERE id=?',(aid,))
-        with self.assertRaises(ValueError):event_mail._share_message(S,ident,body,grant)
-        with S.AUTH_DB:
-            S.AUTH_DB.execute('UPDATE person_accounts SET active=1 WHERE id=?',(aid,))
-            S.AUTH_DB.execute("UPDATE account_grants SET dataset='rehearsal' WHERE account_id=?",(aid,))
         with self.assertRaises(ValueError):event_mail._share_message(S,ident,body,grant)

@@ -43,6 +43,25 @@ def role_for(password):
     return row['role'] if row else 'guest'
 
 
+def give_test_password(credential_id):
+    """Staff passwords are never issued by Admin (staff choose them). Tests that sign in
+    with a staff password set one directly, as the person would after an invite."""
+    import secrets
+    password = 'Synthetic-' + secrets.token_urlsafe(12)
+    db = getattr(S, 'AUTH_DB', None) or S.DB
+    with db:
+        db.execute('UPDATE access_credentials SET lookup=?,password_hash=?,password_box=? WHERE id=?',
+                   (S.event_access.lookup(S, password), S.event_access.password_hash(password),
+                    S.event_access.SELF_CHOSEN_BOX, credential_id))
+    return password
+
+
+def with_test_password(result):
+    if result.get('credential') and result.get('password') is None:
+        result['password'] = give_test_password(result['credential']['id'])
+    return result
+
+
 class EventAccess(unittest.TestCase):
     def setUp(self):
         self.tmp=TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -70,7 +89,7 @@ class EventAccess(unittest.TestCase):
 
     def create(self,role,**fields):
         c,r,_=request('POST','/api/admin/credentials',{'action':'create','role':role,'label':'Example '+role,**fields},self.admin)
-        self.assertEqual(c,200,r); return r
+        self.assertEqual(c,200,r); return with_test_password(r)
 
     def test_guest_cannot_manage_or_read_private_content(self):
         guest=self.login(S.CFG['guest_password'])
@@ -114,9 +133,14 @@ class EventAccess(unittest.TestCase):
         _,reset,_=request('POST','/api/admin/credentials',{'action':'reset','id':issued['credential']['id']},self.admin)
         self.assertEqual(request('GET','/api/desk/state',cookie=desk)[0],401)
         self.assertEqual(request('POST','/api/access/login',{'role':issued['credential']['role'],'password':issued['password']})[0],403)
-        self.login(reset['password'])
+        # A staff reset clears the password: no new password is returned or stored reversibly.
+        self.assertIsNone(reset['password']); self.assertTrue(reset['cleared'])
+        row=S.DB.execute('SELECT password_box FROM access_credentials WHERE id=?',(issued['credential']['id'],)).fetchone()
+        self.assertIsNone(row['password_box'])
         blob=' '.join(str(tuple(r)) for r in S.DB.execute('SELECT * FROM access_credentials'))
-        self.assertNotIn(issued['password'],blob); self.assertNotIn(reset['password'],blob)
+        self.assertNotIn(issued['password'],blob)
+        guest=request('POST','/api/admin/credentials',{'action':'create','role':'participant','label':'x'},self.admin)
+        self.assertEqual(guest[0],400)
 
     def test_participant_only_gets_own_assignment_without_packaged_event_files(self):
         request('POST','/api/desk/roster',{'rows':[{'pair':1,'p1':'Alex Example','p2':'Sam Example','partner':'Example team'},{'pair':3,'p1':'Other Person','p2':'Other Partner'}]},self.admin)

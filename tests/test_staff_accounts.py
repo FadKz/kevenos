@@ -12,7 +12,7 @@ class StaffAccounts(unittest.TestCase):
     call=M.MultiRole.call
 
     def create(self, roles, **fields):
-        return self.call('POST','/api/admin/credentials',{'action':'create-staff','label':'Staff Example','grants':roles,**fields})[0]
+        return A.with_test_password(self.call('POST','/api/admin/credentials',{'action':'create-staff','label':'Staff Example','grants':roles,**fields})[0])
 
     def test_staff_creation_assigns_multiple_roles_atomically(self):
         result=self.create([{'role':'judge','station':2},{'role':'registration'},{'role':'organizer'}])
@@ -37,7 +37,7 @@ class StaffAccounts(unittest.TestCase):
         self.call('POST','/api/admin/workspace',{'mode':'rehearsal','confirm':'REHEARSAL'})
         body={'action':'create-staff','label':'Practice staff','grants':[{'role':'organizer'},{'role':'judge','station':1}]}
         self.call('POST','/api/admin/credentials',body,status=400)
-        created=self.call('POST','/api/admin/credentials',dict(body,confirm_shared_roles=True))[0]
+        created=A.with_test_password(self.call('POST','/api/admin/credentials',dict(body,confirm_shared_roles=True))[0])
         self.assertEqual({g['dataset'] for g in created['credential']['grants']},{'global','rehearsal'})
         self.call('POST','/api/admin/workspace',{'mode':'live','confirm':'LIVE'})
         me,_=self.call('POST','/api/access/login',{'password':created['password']},cookie='separate-browser')

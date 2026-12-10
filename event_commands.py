@@ -1380,7 +1380,7 @@ def _credential_delivery(s, operation, args, actor, principal, issue):
     return {'credential': metadata or None, 'delivery': result['message']}
 
 
-@command('credentials.issue', 'Generate a participant, judge or organizer password and email it to one approved recipient.',
+@command('credentials.issue', 'Generate a participant password and email it to one approved recipient. Staff passwords are never generated: send an invite.',
          MAIL_SCOPES, {'oneOf': [
              obj({'role': choices('participant'), 'pair': TEAM, 'member': MEMBER, 'recipient': ADDRESS},
                  ('role', 'pair', 'member', 'recipient')),
@@ -1390,6 +1390,8 @@ def _credential_delivery(s, operation, args, actor, principal, issue):
                  ('role', 'label', 'recipient')),
          ]})
 def _issue_credential(s, args, actor, principal):
+    if args['role'] in event_access.STAFF_ROLES:
+        _conflict(event_access.STAFF_HASHED_ONLY)
     def issue():
         return event_access.create_credential(s, args['role'], args.get('label', 'Participant'),
                                               args.get('pair', 0), args.get('member', 0),
@@ -1397,9 +1399,11 @@ def _issue_credential(s, args, actor, principal):
     return _credential_delivery(s, 'issue', args, actor, principal, issue)
 
 
-@command('credentials.reset', 'Replace an event password, invalidate sessions and email the replacement to one approved recipient.',
+@command('credentials.reset', 'Replace a participant password, invalidate sessions and email the replacement to one approved recipient.',
          MAIL_SCOPES, obj({'id': CREDENTIAL_ID, 'recipient': ADDRESS}, ('id', 'recipient')))
 def _reset_credential(s, args, actor, principal):
+    if event_access.hashed_only(s, _managed_credential(s, args['id'])):
+        _conflict(event_access.STAFF_HASHED_ONLY)
     def issue():
         credential = _managed_credential(s, args['id'])
         if credential['role'] == 'participant':

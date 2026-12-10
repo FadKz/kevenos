@@ -242,7 +242,8 @@ class MultiRole(base.unittest.TestCase):
         self.call('POST','/api/admin/workspace',{'mode':'live','confirm':'LIVE'})
         rotated,_=self.call('POST','/api/admin/credentials',{'action':'reset','id':aid})
         self.assertEqual(rotated['credential']['id'],aid)
-        cookie=self.login('judge',rotated['password'])
+        self.assertIsNone(rotated['password'])
+        cookie=self.login('judge',access.give_test_password(aid))
         self.assertEqual({d['role'] for d in self.call('GET','/api/access/me',cookie=cookie,dashboard='home')[0]['dashboards']},{'registration'})
 
     def test_rotation_cannot_reactivate_a_reassigned_station(self):

@@ -34,6 +34,8 @@ INVITE_PEEK = '/api/access/invite/peek'
 INVITE_ACCEPT = '/api/access/invite/accept'
 EMAIL_START = '/api/access/email/start'
 EMAIL_VERIFY = '/api/access/email/verify'
+PASSWORD = '/api/access/password'
+PASSWORD_LIMIT, PASSWORD_WINDOW = 5, 3600
 INVITE_TTL = 72 * 3600
 EMAIL_TTL = 10 * 60
 CODE_ATTEMPTS = 5
@@ -108,7 +110,7 @@ def handle_get(s, h, path):
 
 def handle_post(s, h, path, body):
     routes = {INVITE: create_invite, INVITE_PEEK: peek_invite, INVITE_ACCEPT: accept_invite,
-              EMAIL_START: email_start, EMAIL_VERIFY: email_verify}
+              EMAIL_START: email_start, EMAIL_VERIFY: email_verify, PASSWORD: set_password}
     if path not in routes:
         return False
     if not s.hosted():
@@ -124,6 +126,80 @@ def handle_post(s, h, path, body):
     except ValueError as error:
         h.send(400, {'error': str(error)})
     return True
+
+
+# ---- staff password (self-service) ---------------------------------------
+
+PASSWORD_RULE = 'Choose a password of 12 to 128 characters, without spaces at the start or end.'
+
+
+def set_password(s, h, body):
+    """A staff member chooses their own fallback password. It is stored as a hash only.
+
+    Any sign-in of their own may set it, except a participant QR or a setup link. A
+    password sign-in must give the current password. The other sessions of the account
+    end; this one stays. A password that belongs to the owner or to another account is
+    refused and ends this session too, so it cannot be used to probe other passwords.
+    """
+    if set(body) - {'password', 'current'} or not isinstance(body.get('password'), str):
+        raise ValueError('Send the new password.')
+    password, current = body['password'], body.get('current')
+    if not 12 <= len(password) <= 128 or password.strip() != password:
+        raise ValueError(PASSWORD_RULE)
+    if current is not None and (not isinstance(current, str) or not 1 <= len(current) <= 128):
+        raise ValueError('Enter your current password.')
+    if h.headers.get('X-Profile-Token'):
+        h.send(403, {'error': 'Return to your own sign-in to change your password.'}); return
+    access = s.event_access
+    ip, _ = access.client_location(s, h)
+    if s.throttled(ip):
+        h.send(429, {'error': 'Too many tries. Wait a minute.'}); return
+    db = _db(s)
+    outcome = None
+    with s.LOCK, db:
+        parent = access.root_session(s, h.headers)
+        if not parent:
+            h.send(401, {'error': 'Sign in to continue.'}); return
+        aid = parent.get('account_id')
+        if aid in (None, '', 'owner-recovery') or parent.get('assurance') in ('participant_qr', 'setup'):
+            h.send(403, {'error': 'Sign in with your own account to set a password.'}); return
+        if access.event_roles.account_type(s, aid) != 'staff':
+            h.send(403, {'error': 'Only staff and judges set their own password here.'}); return
+        credential = db.execute('SELECT * FROM access_credentials WHERE id=? AND account_id=? AND active=1',
+                                (parent.get('credential_id'), aid)).fetchone()
+        if not credential:
+            h.send(403, {'error': 'Sign in with your own account to set a password.'}); return
+        if str(credential['id']).startswith('demo-'):
+            h.send(403, {'error': 'Demo sign-ins keep their published password.'}); return
+        if _over(s, db, 'password-set:' + aid, PASSWORD_LIMIT, PASSWORD_WINDOW):
+            h.send(429, {'error': 'Too many password changes. Try again later.'}); return
+        if parent.get('assurance') == 'password' and not (
+                current is not None and s.match_secret(access.lookup(s, current), credential['lookup'])
+                and s.match_secret(access.password_hash(current, credential['password_hash'].split(':', 1)[0]), credential['password_hash'])):
+            outcome = 'wrong'
+        elif s.match_secret(password, s.CFG['password']) or db.execute(
+                'SELECT 1 FROM access_credentials WHERE lookup=? AND id<>?', (access.lookup(s, password), credential['id'])).fetchone():
+            db.execute('UPDATE access_profiles SET revoked=1 WHERE parent_digest=?', (parent['digest'],))
+            db.execute('DELETE FROM role_sessions WHERE digest=?', (parent['digest'],))
+            s.audit('account', 'password-refused', json.dumps({'account_id': aid}))
+            outcome = 'clash'
+        else:
+            db.execute('UPDATE access_credentials SET lookup=?,password_hash=?,password_box=?,revision=revision+1 WHERE id=?',
+                       (access.lookup(s, password), access.password_hash(password), access.SELF_CHOSEN_BOX, credential['id']))
+            others = 'SELECT digest FROM role_sessions WHERE digest<>? AND credential_id IN (SELECT id FROM access_credentials WHERE account_id=?)'
+            db.execute('UPDATE access_profiles SET revoked=1 WHERE parent_digest IN (' + others + ')', (parent['digest'], aid))
+            db.execute('DELETE FROM role_sessions WHERE digest IN (' + others + ')', (parent['digest'], aid))
+            s.audit('account', 'password-set', json.dumps({'account_id': aid, 'assurance': parent.get('assurance', '')}))
+            outcome = 'ok'
+    if outcome != 'ok':
+        s.throttled(ip, True)
+    if outcome == 'wrong':
+        h.send(403, {'error': 'Your current password did not match.'}); return
+    if outcome == 'clash':
+        h.send(400, {'error': 'That password cannot be used. You have been signed out: sign in again and choose another.'},
+               extra={'Set-Cookie': access.access_cookie(s, '', 0)}); return
+    h._activity_action = 'password-set'
+    h.send(200, {'ok': True})
 
 
 # ---- invites -------------------------------------------------------------

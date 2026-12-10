@@ -24,6 +24,27 @@ In **Admin > People and access**, open a person with a staff or judge role and p
   Admin never holds a sign-in link for another Admin's account.
 - Participants keep using their QR code and password. Guest access cannot be invited.
 
+## Staff passwords
+
+Staff and judges choose their own password; Admin never chooses, sees or emails it.
+
+- **Admin > People and access > Staff accounts** creates the account and shows an
+  invite link (or emails it). **Invite** makes a new link for an existing person.
+- **Clear password** replaces the person's password with one nobody knows and signs
+  them out everywhere. Their passkeys keep working; otherwise they sign in with an
+  invite or an email code and choose a new password.
+- On Home, staff can choose or change their password (12 to 128 characters). A sign-in
+  with a password must give the current one; a passkey, invite or email-code sign-in
+  need not. Saving signs out their other devices. A password that belongs to another
+  account is refused and signs the person out, so it cannot be used to test passwords.
+- A password is never enough for the Admin dashboard when the Admin passkey
+  requirement is on.
+- On upgrade, the copies of staff passwords that older releases kept so Admin could
+  show them are deleted at startup. Existing staff passwords keep working.
+- Participant passwords (and their QR codes), the shared Guest password and the
+  public demo sign-ins work as before. The agent commands that email passwords
+  (`credentials.issue`, `credentials.reset`) now only handle participant passwords.
+
 ## Email sign-in
 
 When mail is configured, the sign-in page offers **Email me a code**.

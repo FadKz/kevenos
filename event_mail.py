@@ -176,7 +176,7 @@ def decorate_issuance(s: Any, ident: dict, result: dict) -> dict:
             continue
         stored = event_access.auth_db(s).execute('SELECT * FROM access_credentials WHERE id=? AND active=1',
                                                 (target['id'],)).fetchone()
-        if not stored:
+        if not stored or event_access.hashed_only(s, stored):
             continue
         payload = {'cid': target['id'], 'rev': _revision(s, dict(stored)),
                    'issuer': _tag(s, 'credential-share-issuer', ident['digest']),
@@ -224,7 +224,8 @@ def _share_message(s: Any, ident: dict, body: dict, grant: dict) -> tuple[str, s
             or not hmac.compare_digest(grant['rev'], _revision(s, credential))
             or not event_access.auth_db(s).execute('SELECT 1 FROM person_accounts WHERE id=? AND active=1',(credential.get('account_id') or credential['id'],)).fetchone()
             or not event_access.event_roles.grants(s,credential.get('account_id') or credential['id'])
-            or credential['role'] not in ROLE_LABELS):
+            or credential['role'] not in ROLE_LABELS
+            or event_access.hashed_only(s, credential)):
         raise ValueError(SHARE_EXPIRED)
     password = body['password']
     if (not s.match_secret(event_access.lookup(s, password), credential['lookup'])

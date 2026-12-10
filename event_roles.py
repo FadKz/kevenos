@@ -133,10 +133,10 @@ def guard(s,h,path,body=None):
         return False
     if role=='desk' or ident.get('impersonation') and role not in ('organizer','scoring'):return False
     if role=='home':
-        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout') or path.startswith('/api/access/passkeys'):return False
+        if path in ('/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/access/logout','/api/access/password') or path.startswith('/api/access/passkeys'):return False
         h.send(403,{'error':'Open an assigned dashboard first.'});return True
     if ident.get('impersonation') and path in ('/api/access/impersonate','/api/access/impersonate/end'):return False
-    common={'/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/help','/api/event','/api/access/logout'}
+    common={'/api/access/me','/api/activity','/api/info','/api/public','/api/board','/api/help','/api/event','/api/access/logout','/api/access/password'}
     if path in common or path.startswith('/api/resources/') or path.startswith('/api/access/passkeys'):return False
     if role=='home':
         h.send(403,{'error':'Open an assigned dashboard first.'});return True

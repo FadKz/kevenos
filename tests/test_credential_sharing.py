@@ -1,4 +1,6 @@
-"""Credential sharing with synthetic credentials and mocked SMTP only."""
+"""Credential sharing with synthetic credentials and mocked SMTP only.
+
+Only participant (and guest) passwords can be shared: staff passwords are hashed-only."""
 from email import policy
 from email.parser import BytesParser
 import json
@@ -48,8 +50,13 @@ class CredentialSharing(unittest.TestCase):
         self.smtp.return_value.quit.return_value = (221, b'bye')
         self.smtp.return_value.sendmail.return_value = {}
 
-    def issue(self, role='desk', **fields):
+    def issue(self, role='participant', **fields):
         with S.LOCK, S.DB:
+            if role == 'participant' and not fields:
+                self.pairs = getattr(self, 'pairs', 0) + 1
+                S.DB.execute('INSERT INTO roster(pair,partner,p1,p2) VALUES(?,?,?,?)',
+                             (self.pairs, 'Example company', 'Synthetic Person %d' % self.pairs, ''))
+                fields = {'pair': self.pairs, 'member': 1}
             result = A.create_credential(S, role, 'Synthetic ' + role, **fields)
             return M.decorate_issuance(S, self.ident, result)
 
@@ -101,7 +108,7 @@ class CredentialSharing(unittest.TestCase):
         mail = BytesParser(policy=policy.default).parsebytes(raw)
         body = mail.get_content()
         self.assertIn(issued['password'], body)
-        self.assertIn('Organizer', body)
+        self.assertIn('Participant', body)
         self.assertIn('https://event.example.com/', body)
         dump = '\n'.join(S.DB.iterdump())
         self.assertNotIn(issued['password'], dump)
@@ -131,7 +138,8 @@ class CredentialSharing(unittest.TestCase):
         with S.LOCK, S.DB:
             cid = issued['credential']['id']
             S.DB.execute('DELETE FROM access_credentials WHERE id=?', (cid,))
-            current = A.create_credential(S, 'desk', 'Synthetic desk', password=issued['password'], cid=cid)
+            current = A.create_credential(S, 'participant', 'Synthetic desk', pair=issued['credential']['pair'],
+                                          member=1, password=issued['password'], cid=cid)
             current = M.decorate_issuance(S, self.ident, current)
         self.assertEqual(self.post(old)[0], 409)
         with S.DB:
@@ -144,7 +152,7 @@ class CredentialSharing(unittest.TestCase):
         with patch.object(S, 'WORKSPACE', SimpleNamespace(mode='rehearsal')):
             self.assertEqual(self.post(request)[0], 409)
             with S.LOCK, S.DB:
-                another = A.create_credential(S, 'desk', 'Synthetic other organizer')
+                another = A.create_credential(S, 'guest', 'Synthetic guests')
                 self.assertNotIn('issuance_grant', M.decorate_issuance(S, self.ident, another))
         self.secret.assert_not_called(); self.smtp.assert_not_called()
         self.assertEqual(S.DB.execute('SELECT count(*) FROM notifications').fetchone()[0], 0)
@@ -153,7 +161,7 @@ class CredentialSharing(unittest.TestCase):
         issued = self.issue(); request = self.payload(issued)
         self.assertEqual(self.post(request, cookie='')[0], 401)
         with S.LOCK, S.DB:
-            token, _ = A.mint_session(S, 'desk', issued['credential']['id'], 'Synthetic organizer')
+            token, _ = A.mint_session(S, 'participant', issued['credential']['id'], 'Synthetic participant')
         self.assertEqual(self.post(request, cookie='pp_access=' + token)[0], 403)
         with patch.object(A, 'session', return_value=dict(self.ident, actor={'role': 'admin'}, impersonation={'mode': 'support'})):
             self.assertEqual(self.post(request)[0], 403)
@@ -190,14 +198,27 @@ class CredentialSharing(unittest.TestCase):
             self.assertIn(text, mail.get_content())
         self.assertNotIn('Sam Example', mail.get_content())
 
-    def test_staff_email_uses_bound_station_and_revision_change_invalidates_grant(self):
+    def test_staff_passwords_are_never_issued_or_emailed(self):
         issued = self.issue('judge', station=3)
+        self.assertIsNone(issued['password'])
+        self.assertNotIn('issuance_grant', issued)
+        # Even a password the person chose, with a sharing grant forged for it, is refused.
+        password = 'Synthetic-chosen-password'
+        with S.LOCK, S.DB:
+            S.DB.execute('UPDATE access_credentials SET lookup=?,password_hash=? WHERE id=?',
+                         (A.lookup(S, password), A.password_hash(password), issued['credential']['id']))
+            self.assertNotIn('issuance_grant', M.decorate_issuance(S, self.ident, dict(issued, password=password)))
+            with patch.object(A, 'hashed_only', return_value=False):
+                forged = M.decorate_issuance(S, self.ident, dict(issued, password=password))
+        self.assertIn('issuance_grant', forged)
+        self.assertEqual(self.post(self.payload(forged))[0], 409)
+        self.secret.assert_not_called(); self.smtp.assert_not_called()
+
+    def test_participant_revision_change_invalidates_grant(self):
+        issued = self.issue()
         self.assertEqual(self.post(self.payload(issued))[0], 200)
-        mail = BytesParser(policy=policy.default).parsebytes(self.smtp.return_value.sendmail.call_args.args[2])
-        self.assertIn('Role: Judge', mail.get_content())
-        self.assertIn('Assigned station: 3', mail.get_content())
         with S.DB:
-            S.DB.execute('UPDATE access_credentials SET station=4,revision=revision+1 WHERE id=?', (issued['credential']['id'],))
+            S.DB.execute('UPDATE access_credentials SET revision=revision+1 WHERE id=?', (issued['credential']['id'],))
         self.assertEqual(self.post(self.payload(issued))[0], 409)
         self.assertEqual(self.smtp.return_value.sendmail.call_count, 1)
 

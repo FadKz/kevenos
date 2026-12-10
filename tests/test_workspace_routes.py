@@ -91,7 +91,7 @@ class WorkspaceRoutes(unittest.TestCase):
         result, _ = self.post("/api/admin/credentials", {
             "action": "create", "role": role, "label": "Synthetic " + role, **fields,
         }, cookie=self.admin)
-        return result["password"]
+        return access.with_test_password(result)["password"]
 
     def staff_password(self, station=1):
         key = (self.controller.mode, station)

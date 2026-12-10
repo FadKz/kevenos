@@ -193,23 +193,26 @@ KEV.accounts = {
       this.busy = button.disabled = true;
       try {
         const result = await invite({id:account.id, ...(inviteForm.elements.namedItem('send')?.checked ? {send:true} : {})});
-        if (result.emailed) out.textContent = 'Invite emailed to ' + result.emailed + '. It works once, for 3 days.';
-        else {
-          const note = document.createElement('p');
-          note.textContent = (result.mail_status ? 'The email could not be sent. ' : '') + 'Share this link with ' + account.label + ' privately. It works once, for 3 days, and replaces any earlier invite.';
-          const field = document.createElement('input');
-          field.readOnly = true; field.value = result.url; field.className = 'kevenos-invite-url'; field.setAttribute('aria-label','Invite link');
-          const copy = document.createElement('button');
-          copy.type = 'button'; copy.className = 'btn ghost sm'; copy.textContent = 'Copy link';
-          copy.onclick = async () => { try { await navigator.clipboard.writeText(result.url); copy.textContent = 'Copied'; } catch (problem) { field.select(); } };
-          out.append(note, field, copy);
-          field.select();
-        }
+        this.showInvite(out, result, account.label);
       } catch (problem) {
         error.textContent = problem.message;
       } finally {this.busy = button.disabled = false;}
     };
     editor.querySelectorAll('form').forEach(form=>form.oninput=()=>{form.dataset.accountDirty='1';});
     update();
+  },
+  // Show the result of /api/admin/accounts/invite: either who it was emailed to, or the one-time link to pass on.
+  showInvite(out, result, label) {
+    out.replaceChildren();
+    if (result.emailed) { out.textContent = 'Invite emailed to ' + result.emailed + '. It works once, for 3 days.'; return; }
+    const note = document.createElement('p');
+    note.textContent = (result.mail_status ? 'The email could not be sent. ' : '') + 'Share this link with ' + label + ' privately. It works once, for 3 days, and replaces any earlier invite.';
+    const field = document.createElement('input');
+    field.readOnly = true; field.value = result.url; field.className = 'kevenos-invite-url'; field.setAttribute('aria-label','Invite link');
+    const copy = document.createElement('button');
+    copy.type = 'button'; copy.className = 'btn ghost sm'; copy.textContent = 'Copy link';
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(result.url); copy.textContent = 'Copied'; } catch (problem) { field.select(); } };
+    out.append(note, field, copy);
+    field.select();
   }
 };

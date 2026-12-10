@@ -629,6 +629,7 @@ async function vAccounts(message = '') {
   KEV.accounts.mount($('main'), {...data, roster: rosterResult.roster, stations: DS.stations.map(station=>station.station),
     mode: KEV.workspaceMode, actorId: KEV.profile.identity?.account_id,
     save: body => post('/api/admin/accounts', body),
+    invite: body => post('/api/admin/accounts/invite', body),
     reload: async result => {
       if (generation !== sectionKey) return;
       if (result.reauthenticate) {

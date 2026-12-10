@@ -34,7 +34,7 @@ const KEV = {
     const r = await KEV.profile.fetch(url.pathname + url.search, {method: opts.body ? 'POST' : 'GET', headers: h, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: opts.signal, cache: 'no-store', credentials: 'same-origin'});
     let j = {};
     try { j = await r.json(); } catch (e) {}
-    if (accessRevision !== KEV.profile.revision && !['/api/access/login','/api/access/passkeys/login','/api/access/logout','/api/access/impersonate','/api/access/impersonate/end'].includes(url.pathname)) throw KEV.profile.error();
+    if (accessRevision !== KEV.profile.revision && !['/api/access/login','/api/access/passkeys/login','/api/access/email/verify','/api/access/logout','/api/access/impersonate','/api/access/impersonate/end'].includes(url.pathname)) throw KEV.profile.error();
     KEV.profile.check(r,j,url.pathname,KEV.profile.context);
     KEV.checkContext(r, j);
     if (!r.ok) {
@@ -108,7 +108,7 @@ KEV.profile = {
       throw this.error(data.error);
     }
     const context=response.headers.get('X-Access-Context') || (path.startsWith('/api/access/') ? data?.context : '') || '';
-    const transition=['/api/access/login','/api/access/passkeys/login','/api/access/logout','/api/access/impersonate','/api/access/impersonate/end'].includes(path);
+    const transition=['/api/access/login','/api/access/passkeys/login','/api/access/email/verify','/api/access/logout','/api/access/impersonate','/api/access/impersonate/end'].includes(path);
     if (!transition && expected && context && expected!==context) { this.invalidate();throw this.error(); }
     if (response.status===401 && expected && path!=='/api/access/login') { this.invalidate('Your sign-in has ended. Sign in again.');throw this.error('Your sign-in has ended.','profile_expired'); }
   },

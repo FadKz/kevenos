@@ -27,7 +27,7 @@ ROUTES = {'organizer':'/organizer','scoring':'/scoring','admin': '/admin', 'desk
 CREDENTIAL_FIELDS = 'id,label,role,pair,member,station,revision,active,created,last_used,dataset'
 DESK_GET = {'/api/content','/api/desk/state','/api/desk/scores','/api/desk/sheets','/api/desk/calib','/api/desk/export.csv'}
 DESK_POST = {'/api/desk/clock','/api/desk/mode','/api/desk/program','/api/desk/public','/api/desk/reveal','/api/desk/final','/api/desk/calib','/api/desk/sheet','/api/desk/ai-summary'}
-PAGES = {'/home','/event','/organizer','/scoring','/','/index.html','/guest','/participant','/admin','/desk','/judge','/live','/board','/registration','/join'}
+PAGES = {'/home','/event','/organizer','/scoring','/','/index.html','/guest','/participant','/admin','/desk','/judge','/live','/board','/registration','/join','/welcome'}
 
 
 def migrate(db):
@@ -361,7 +361,7 @@ def mint_session(s, role, cid, label, station=0, assurance="password"):
     token = secrets.token_urlsafe(32)
     c=auth_db(s).execute('SELECT account_id FROM access_credentials WHERE id=?',(cid,)).fetchone()
     staff=bool(c and auth_db(s).execute("SELECT 1 FROM account_grants WHERE account_id=? AND role IN ('admin','organizer','scoring','registration')",(c['account_id'],)).fetchone())
-    ttl = s.ORGANISER_TTL if assurance in ('password','passkey') and (staff or role in ('admin','desk','registration')) else 24*3600
+    ttl = s.ORGANISER_TTL if assurance!='participant_qr' and (staff or role in ('admin','desk','registration')) else 24*3600
     auth_db(s).execute('DELETE FROM role_sessions WHERE expires<=?',(time.time(),))
     auth_db(s).execute('INSERT INTO role_sessions(digest,role,station,judge,expires,credential_id,legacy_gate,dataset) VALUES(?,?,?,?,?,?,0,?)',
                  (s.credential_digest(token),role,station,label,time.time()+ttl,cid,credential_dataset(s,role)))

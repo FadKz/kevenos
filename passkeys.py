@@ -24,6 +24,7 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, Authentica
                                       PublicKeyCredentialDescriptor, ResidentKeyRequirement,
                                       UserVerificationRequirement)
 
+import account_links
 import auth_store
 import public_origin
 
@@ -104,7 +105,8 @@ def _may_change(s, parent, rp_id):
     """
     if parent.get('assurance') == 'participant_qr':
         raise PermissionError('Sign in with your password to add a passkey.')
-    if _any_passkey(s, parent['account_id']) and parent.get('assurance') != 'passkey':
+    # An email code or an Admin's invite can replace a lost passkey; a password cannot.
+    if _any_passkey(s, parent['account_id']) and parent.get('assurance') not in ('passkey', 'email', 'invite'):
         raise PermissionError('Sign in with one of your passkeys to change them.')
 
 
@@ -202,10 +204,11 @@ def register(s, h, body, rp):
             'backed_up': bool(verified.credential_backed_up), 'aaguid': str(verified.aaguid)})
         # Creating a passkey with user verification in this browser proves it from now on.
         # Participant QR sessions keep their narrow scope.
-        if parent.get('assurance') == 'password':
+        if parent.get('assurance') in ('password', 'email', 'invite'):
             db.execute("UPDATE role_sessions SET assurance='passkey' WHERE digest=?", (parent['digest'],))
         s.audit('account', 'passkey-added', json.dumps({'account_id': parent['account_id'], 'identity': identity}))
     h._activity_action = 'passkey-added'
+    account_links.notify_passkey_added(s, parent['account_id'], label, parent.get('assurance'))
     h.send(200, {'ok': True, 'id': identity, 'label': label})
 
 

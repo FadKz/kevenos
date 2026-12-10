@@ -1,0 +1,47 @@
+# Invites and email sign-in
+
+Hosted events (`KEVENOS_HOSTED=1`) with an `https://` `KEVENOS_PUBLIC_URL` offer two
+one-time ways in, next to passwords and passkeys.
+
+## Invite links (staff and judges)
+
+In **Admin > People and access**, open a person with a staff or judge role and press
+**Create invite link**.
+
+- With mail configured (see `docs/MAIL.md`) and an email address saved on the person,
+  the invite is emailed. Otherwise, or if sending fails, Admin sees the link with a
+  copy button to pass on privately.
+- The link works once, for 3 days. A new invite replaces the previous one.
+- The link opens `/welcome`. Nothing happens until the person presses **Continue**,
+  because mail scanners open links on their own. The secret is in the URL fragment,
+  so it is not sent to the server when the page loads and never reaches access logs.
+- Accepting signs the person in and opens Home, where they can add a passkey. They
+  can also set their own password (12 or more characters) as a fallback. A password
+  set this way is stored only as a hash, replaces their previous password and signs
+  out their other sessions.
+- Participants keep using their QR code and password. Guest access cannot be invited.
+
+## Email sign-in
+
+When mail is configured, the sign-in page offers **Email me a code**.
+
+- The email holds a 6-digit code and a link with the same code. Both work once, for
+  10 minutes. Five wrong codes end that request.
+- The page answers the same way whether or not the address belongs to an account,
+  and the email is sent after answering, so the address cannot be tested.
+- Limits: 3 requests per address and 20 per network address in 15 minutes, plus the
+  shared sign-in attempt limit and the mail limits (100 a day, 10 a minute).
+- Email addresses are set per person in Admin. One address belongs to one account.
+
+## Passkeys and Admin
+
+Sessions from an invite or an email code count like password sessions:
+
+- With `KEVENOS_ADMIN_PASSKEY_REQUIRED=1` they do not open the Admin dashboard. Adding a
+  passkey from such a session upgrades it.
+- Unlike a password, they can add a passkey even when the account already has one. This
+  is how a person replaces a lost device. When that happens, the account's email address
+  receives a notice.
+
+Invite and sign-in emails appear in Admin's delivery history with the sender
+`system`. Their content (codes and links) is never stored.

@@ -562,3 +562,28 @@ def submit_delivery(s: Any, ident: dict, key: str, recipient: str, subject: str,
         s.DB.execute('UPDATE notifications SET status=?,completed=?,error=? WHERE id=?', (status, time.time(), error, key))
         result = dict(s.DB.execute('SELECT ' + PUBLIC_FIELDS + ' FROM notifications WHERE id=?', (key,)).fetchone())
     return 200, {'message': result}
+
+
+def send_system(s: Any, recipient: str, subject: str, message: str) -> str:
+    """Send a sign-in message (invite, sign-in code, notice) on behalf of KevenOS itself.
+
+    These are part of signing in, so they are sent in Live and Rehearsal alike. They
+    count towards the same daily and per-minute limits as Admin messages. Returns the
+    delivery status: 'sent', 'failed', 'uncertain' or 'unavailable'.
+    """
+    try:
+        password = smtp_password()
+    except (OSError, ValueError, UnicodeError):
+        return 'unavailable'
+    key = 'system-' + uuid.uuid4().hex
+    with s.LOCK, s.DB:
+        database.begin_immediate(s.DB)
+        now = time.time()
+        if remaining(s, now) == 0 or rate_limited(s, now):
+            return 'unavailable'
+        s.DB.execute('INSERT INTO notifications(id,fingerprint,actor_credential,recipient,subject,status,created) VALUES(?,?,?,?,?,?,?)',
+                     (key, fingerprint(s, recipient, subject, message), 'system', recipient, subject, 'sending', now))
+    status, error = deliver(key, recipient, subject, message, password)
+    with s.LOCK, s.DB:
+        s.DB.execute('UPDATE notifications SET status=?,completed=?,error=? WHERE id=?', (status, time.time(), error, key))
+    return status

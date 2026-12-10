@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Invite staff and judges with a one-time link from Admin > People and access. The
+  link is emailed when mail is configured and the person has an address, and is
+  otherwise shown for Admin to share. Accepting it signs the person in, and they can
+  set their own password (stored only as a hash) and add a passkey.
+- Sign in with an email code: the sign-in page sends a 6-digit code and a link, valid
+  once for 10 minutes, with limits per address and per network address. Admin can set
+  each person's email address and remove all of a person's passkeys.
+- An email code or invite can add a passkey to an account that already has one (to
+  replace a lost device), and the account's address is told. See `docs/INVITES.md`.
+
 - Sign in with a passkey. People add, rename and remove passkeys on Home and use
   "Sign in with a passkey" on the sign-in page. Once an account has a passkey, only
   a passkey sign-in can change its passkeys. `KEVENOS_ADMIN_PASSKEY_REQUIRED=1`

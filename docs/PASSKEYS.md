@@ -25,11 +25,14 @@ dashboard straight away can reach the list at `/home#passkeys`.
 
 - Adding the first passkey needs a password sign-in. A participant QR sign-in
   cannot add one, because staff can create those links.
-- Once an account has a passkey, only a passkey sign-in can add, rename or
-  remove passkeys. Someone who learns the password cannot replace them.
+- Once an account has a passkey, a password sign-in can no longer add, rename or
+  remove passkeys, so someone who learns the password cannot replace them. A
+  passkey sign-in can, and so can an invite or email code sign-in (to replace a lost
+  device; the account's email address is told). See `docs/INVITES.md`.
 - Up to ten passkeys per account.
 - Admin can remove every passkey of an account (lost device, changed address)
-  with the accounts API action `reset-passkeys`. This also signs the person out.
+  in People and access (accounts API action `reset-passkeys`). This also signs the
+  person out.
 - Linking two accounts removes the passkeys of the retired source account.
 - The owner recovery sign-in (`KEVENOS_PASSWORD`) and the shared Guest access
   cannot hold passkeys.

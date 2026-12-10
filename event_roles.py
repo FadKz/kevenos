@@ -277,6 +277,7 @@ def handle(s,h,path,body=None):
             reason=body.get('reason','')
             if not isinstance(reason,str) or not 3<=len(reason.strip())<=300:raise ValueError('Enter a short reason for this access change.')
             old=grants(s,aid)
+            was_staff=account_type(s,aid)=='staff'
             shared_confirmation_required=False
             if body.get('action')=='roles':
                 new=validated(s,body)
@@ -324,6 +325,9 @@ def handle(s,h,path,body=None):
                 # their password and adds a passkey again.
                 db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='passkey'",(aid,))
             else:raise ValueError('Choose an account action.')
+            if not was_staff:
+                # A participant password that Admin issued (and may know) must not become a staff password.
+                s.event_access.forget_known_passwords(s,db,aid)
             db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?',(aid,))
             revoke_sessions(db,aid)
             if shared_confirmation_required:

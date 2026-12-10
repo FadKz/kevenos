@@ -310,6 +310,36 @@ class AccountLinks(base.unittest.TestCase):
         cleared, _ = self.call('POST', creds, {'action': 'reset', 'id': cid})
         self.assertEqual((cleared['password'], cleared['cleared']), (None, True))
 
+    def test_promoting_a_participant_to_staff_forgets_the_admin_issued_password(self):
+        self.request('POST', '/api/desk/roster', {'rows': [{'pair': 1, 'partner': 'Example', 'p1': 'Synthetic Player'}]}, self.admin)
+        participant = self.issue('participant', pair=1, member=1)
+        self.assertTrue(participant['password'])
+        self.grants(participant['credential'], [{'role': 'organizer'}])
+        self.request('POST', '/api/access/login', {'password': participant['password']}, status=403)
+        row = S.AUTH_DB.execute('SELECT password_box FROM access_credentials WHERE id=?', (participant['credential']['id'],)).fetchone()
+        self.assertIsNone(row['password_box'])
+        self.call('POST', '/api/admin/credentials', {'action': 'reveal', 'id': participant['credential']['id']}, status=409)
+
+    def test_choosing_a_password_ends_pending_invites(self):
+        issued, cookie = self.person([{'role': 'judge', 'station': 1}])
+        invite, _ = self.call('POST', '/api/admin/accounts/invite', {'id': issued['credential']['id']})
+        self.call('POST', '/api/access/password', {'password': 'Synthetic new pass 1', 'current': issued['password']}, cookie, dashboard='home')
+        self.anonymous('/api/access/invite/peek', {'token': self.secret(invite['url'], 'invite')[0]}, status=404)
+
+    def test_local_kits_keep_admin_issued_staff_passwords(self):
+        with patch.dict(os.environ, {'KEVENOS_HOSTED': '0'}):
+            with S.AUTH_DB:
+                local = S.event_access.create_credential(S, 'judge', 'Synthetic local judge', station=1)
+            self.assertTrue(local['password'])
+            row = S.AUTH_DB.execute('SELECT * FROM access_credentials WHERE id=?', (local['credential']['id'],)).fetchone()
+            self.assertFalse(S.event_access.hashed_only(S, row))
+            self.assertEqual(S.event_access.reveal_password(S, row), local['password'])
+        # The same record is hashed-only once the event is hosted, and startup forgets the copy.
+        self.assertTrue(S.event_access.hashed_only(S, row))
+        with S.AUTH_DB:
+            S.event_access.migrate(S.AUTH_DB)
+        self.assertIsNone(S.AUTH_DB.execute('SELECT password_box FROM access_credentials WHERE id=?', (row['id'],)).fetchone()['password_box'])
+
     def test_startup_forgets_reversible_staff_passwords_but_keeps_participant_and_demo_ones(self):
         db = S.AUTH_DB
         self.request('POST', '/api/desk/roster', {'rows': [{'pair': 1, 'partner': 'Example', 'p1': 'Synthetic Player'}]}, self.admin)

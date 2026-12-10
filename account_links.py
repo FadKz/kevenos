@@ -189,6 +189,9 @@ def set_password(s, h, body):
             others = 'SELECT digest FROM role_sessions WHERE digest<>? AND credential_id IN (SELECT id FROM access_credentials WHERE account_id=?)'
             db.execute('UPDATE access_profiles SET revoked=1 WHERE parent_digest IN (' + others + ')', (parent['digest'], aid))
             db.execute('DELETE FROM role_sessions WHERE digest IN (' + others + ')', (parent['digest'], aid))
+            # An unused invite or email code (which someone else may hold) must not replace it.
+            auth_store.revoke_challenges(db, 'invite', aid)
+            auth_store.revoke_challenges(db, 'email.signin', aid)
             s.audit('account', 'password-set', json.dumps({'account_id': aid, 'assurance': parent.get('assurance', '')}))
             outcome = 'ok'
     if outcome != 'ok':

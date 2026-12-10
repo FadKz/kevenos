@@ -746,8 +746,8 @@ async function vCredentials(message = '') {
       rows.map(c => '<tr><td>' + KEV.esc(c.label) + (c.pair ? '<div class="small mut">Team ' + KEV.esc(c.pair) + ' · Person ' + KEV.esc(c.member) + '</div>' : '') +
       '</td><td>' + KEV.esc(c.grants?.length ? c.grants.map(KEV.accounts.grantLabel.bind(KEV.accounts)).join(', ') : roleName(c.role)) + '</td><td><span class="pill ' + (c.active ? 'ok">Active' : 'gray">Revoked') + '</span></td><td>' + KEV.esc(formatTime(c.created)) + '</td><td>' +
       KEV.esc(formatTime(c.last_used)) + '</td><td class="credential-actions"><div class="row">' +
-      (c.active && c.account_type !== 'staff' ? showPasswordButton(c, 'data-credential') : c.active ? '' : '—') +
-      (c.active && c.can_manage_password ? '<button class="btn ghost sm" data-credential="reset" data-id="' + KEV.esc(c.id) + '">Reset</button><button class="btn bad sm" data-credential="revoke" data-id="' + KEV.esc(c.id) + '">Revoke</button>' : '') +
+      (c.active && !c.hashed_only ? showPasswordButton(c, 'data-credential') : c.active ? '' : '—') +
+      (c.active && c.can_manage_password ? '<button class="btn ghost sm" data-credential="reset" data-id="' + KEV.esc(c.id) + '">' + (c.hashed_only ? 'Clear password' : 'Reset') + '</button><button class="btn bad sm" data-credential="revoke" data-id="' + KEV.esc(c.id) + '">Revoke</button>' : '') +
       '</div></td></tr>').join('') + '</tbody></table>' : '<p class="small mut">No credentials for this role yet.</p>';
   };
   $('credential-filter').onchange = renderTable;
@@ -1060,8 +1060,9 @@ async function vAccess(message = '') {
       const canRotate = c.can_manage_password;
       return '<tr><th scope="row">'+KEV.esc(c.account.label)+'</th><td>'+ (c.account.grants.map(g=>'<div>'+KEV.esc(KEV.accounts.grantLabel(g))+'</div>').join('') || 'No roles in this workspace') +'</td><td>'+(c.active?'Active':'Revoked')+'</td><td><div class="row">'+
         '<button class="btn ghost sm" data-edit-staff="'+KEV.esc(c.account.id)+'">Edit roles</button>' +
-        (c.active&&canRotate?'<button class="btn ghost sm" data-staff-invite="'+KEV.esc(c.account.id)+'">Invite</button>':'') +
-        (canRotate?'<button class="btn ghost sm" data-staff-action="reset" data-id="'+KEV.esc(c.id)+'">Clear password</button>'+(c.active?'<button class="btn bad sm" data-staff-action="revoke" data-id="'+KEV.esc(c.id)+'">Revoke</button>':''):'')+'</div></td></tr>';
+        (c.active&&!c.hashed_only?showPasswordButton(c,'data-staff-action'):'') +
+        (c.active&&canRotate&&c.hashed_only?'<button class="btn ghost sm" data-staff-invite="'+KEV.esc(c.account.id)+'">Invite</button>':'') +
+        (canRotate?'<button class="btn ghost sm" data-staff-action="reset" data-id="'+KEV.esc(c.id)+'">'+(c.hashed_only?'Clear password':'Reset')+'</button>'+(c.active?'<button class="btn bad sm" data-staff-action="revoke" data-id="'+KEV.esc(c.id)+'">Revoke</button>':''):'')+'</div></td></tr>';
     }).join('')+'</tbody></table>' + (!rows.length?'<p>No staff accounts yet. Create one above.</p>':'') + '</div></section>';
   const form = $('staff-access-form');
   const selected = () => [...form.querySelectorAll('[name="role"]:checked')].map(el=>el.value);
@@ -1093,7 +1094,13 @@ async function vAccess(message = '') {
       const result=await post('/api/admin/credentials',body);
       if(!active || generation!==sectionKey)return;
       staffDirty=false;
-      if(body.action==='create-staff')await invite(result.credential.account_id||result.credential.id,result.credential.label,'Staff account created.');
+      if(result.password){
+        // Local kits (no invites) still issue staff passwords.
+        const issued=[{...result.credential,password:result.password,issuance_grant:result.issuance_grant}];
+        try{await vAccess('Staff password saved.');}catch(error){setStatus('Password saved. Refresh the staff list when ready.');}
+        if(active && generation===sectionKey)showIssued(issued);
+      }
+      else if(body.action==='create-staff')await invite(result.credential.account_id||result.credential.id,result.credential.label,'Staff account created.');
       else await vAccess(body.action==='revoke'?'Staff access revoked.':'Password cleared. They can sign in with an invite, an email code or a passkey.');
     } catch(error){if(generation===sectionKey)fail(error,generation);}
     finally{issuing=false;button.disabled=false;}
@@ -1109,8 +1116,9 @@ async function vAccess(message = '') {
       ...(rehearsal?{confirm_shared_roles:!!form.elements.confirm_shared_roles.checked}:{})},event.submitter || form.querySelector('[type="submit"]'));
   };
   $('main').querySelectorAll('[data-staff-action]').forEach(button=>button.onclick=()=>{
+    if(button.dataset.staffAction==='reveal'){showPassword(button,generation);return;}
     const row=rows.find(c=>c.id===button.dataset.id);
-    const what=button.dataset.staffAction==='reset'?'This clears the password '+row.account.label+' chose':'This revokes access for '+row.account.label;
+    const what=button.dataset.staffAction!=='reset'?'This revokes access for '+row.account.label:row.hashed_only?'This clears the password '+row.account.label+' chose':'This resets the password for '+row.account.label;
     if(confirm(what+' and signs them out of all dashboards. Continue?'))change({action:button.dataset.staffAction,id:row.id},button);
   });
   $('main').querySelectorAll('[data-staff-invite]').forEach(button=>button.onclick=async()=>{

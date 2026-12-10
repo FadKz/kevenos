@@ -1390,7 +1390,7 @@ def _credential_delivery(s, operation, args, actor, principal, issue):
                  ('role', 'label', 'recipient')),
          ]})
 def _issue_credential(s, args, actor, principal):
-    if args['role'] in event_access.STAFF_ROLES:
+    if args['role'] in event_access.STAFF_ROLES and event_access.staff_self_service(s):
         _conflict(event_access.STAFF_HASHED_ONLY)
     def issue():
         return event_access.create_credential(s, args['role'], args.get('label', 'Participant'),
@@ -1406,6 +1406,8 @@ def _reset_credential(s, args, actor, principal):
         _conflict(event_access.STAFF_HASHED_ONLY)
     def issue():
         credential = _managed_credential(s, args['id'])
+        if event_access.hashed_only(s, credential):
+            _conflict(event_access.STAFF_HASHED_ONLY)
         if credential['role'] == 'participant':
             assignment = event_access.participant_assignment(s, credential)
             if not assignment or assignment['name'] != credential['label']:

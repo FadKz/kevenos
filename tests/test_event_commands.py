@@ -210,7 +210,9 @@ class EventCommands(unittest.TestCase):
             self.assertNotIn(field, status)
 
     def test_staff_passwords_are_never_generated_or_emailed(self):
-        with patch.object(M, 'smtp_password', return_value='synthetic-smtp'), patch.object(M, 'deliver') as delivery:
+        # Hosted events only: a local kit still issues staff passwords.
+        with patch.dict(os.environ, {'KEVENOS_HOSTED': '1'}), patch.object(M, 'smtp_password', return_value='synthetic-smtp'), \
+                patch.object(M, 'deliver') as delivery:
             for role, extra in (('judge', {'station': 1, 'label': 'Synthetic judge'}), ('desk', {'label': 'Synthetic organizer'})):
                 with self.assertRaises(E.CommandError) as refused:
                     self.call('credentials.issue', role=role, recipient='staff@example.com', **extra)

@@ -73,12 +73,15 @@ def migrate(db):
     event_profiles.migrate(db)
     event_roles.migrate(db)
     auth_store.migrate(db)
-    # Staff passwords are a hashed-only fallback: forget any reversible copy kept for Admin to show.
-    # Demo logins keep theirs (their passwords are published anyway); chosen ones (b'') never had one.
-    staff = ','.join("'" + role + "'" for role in sorted(STAFF_ROLES))
-    db.execute("UPDATE access_credentials SET password_box=NULL WHERE password_box IS NOT NULL AND length(password_box)>0"
-               " AND id NOT LIKE 'demo-%' AND (role IN (" + staff + ") OR account_id IN"
-               " (SELECT account_id FROM account_grants WHERE role IN (" + staff + ")))")
+    # Hosted staff passwords are a hashed-only fallback: forget any reversible copy kept for Admin
+    # to show. Demo logins keep theirs (their passwords are published anyway); chosen ones (b'')
+    # never had one. Local kits (loopback only, no invites) keep Admin-issued staff passwords.
+    if os.environ.get('KEVENOS_HOSTED') == '1':
+        staff = ','.join("'" + role + "'" for role in sorted(STAFF_ROLES))
+        db.execute("UPDATE access_credentials SET password_box=NULL WHERE password_box IS NOT NULL AND length(password_box)>0"
+                   " AND id NOT LIKE 'demo-%' AND (role IN (" + staff + ")"
+                   " OR account_id IN (SELECT account_id FROM account_grants WHERE role IN (" + staff + "))"
+                   " OR account_id IN (SELECT account_id FROM access_credentials WHERE role IN (" + staff + ")))")
 
 
 def auth_db(s):
@@ -127,14 +130,33 @@ STAFF_ROLES = event_roles.STAFF | {'desk'}
 STAFF_HASHED_ONLY = 'Staff choose their own password and it is never shown. Send an invite instead.'
 
 
+def staff_self_service(s):
+    """Hosted events give staff invites and their own passwords. A local kit (loopback only,
+    without invites or email sign-in) keeps Admin-issued staff passwords."""
+    return s.hosted()
+
+
 def hashed_only(s, credential):
     """True when this credential signs in to a staff account, outside the public demo logins."""
-    if str(credential['id']).startswith('demo-'):
+    if not staff_self_service(s) or str(credential['id']).startswith('demo-'):
         return False
     keys = credential.keys()
     if 'account_id' in keys and credential['account_id']:
         return event_roles.account_type(s, credential['account_id']) == 'staff'
     return credential['role'] in STAFF_ROLES
+
+
+def forget_known_passwords(s, db, aid):
+    """An account that just became staff: replace every password Admin may know (anything the
+    person did not choose) with one nobody knows. Passkeys and chosen passwords keep working."""
+    if event_roles.account_type(s, aid) != 'staff':
+        return
+    for c in db.execute('SELECT * FROM access_credentials WHERE account_id=?', (aid,)).fetchall():
+        if not hashed_only(s, c) or (c['password_box'] is not None and len(c['password_box']) == 0):
+            continue
+        password = secrets.token_urlsafe(32)
+        db.execute('UPDATE access_credentials SET lookup=?,password_hash=?,password_box=NULL,revision=revision+1 WHERE id=?',
+                   (lookup(s, password), password_hash(password), c['id']))
 
 
 def reveal_password(s, credential):
@@ -239,7 +261,7 @@ def create_credential(s, role, label, pair=0, member=0, password=None, cid=None,
             raise ValueError('Choose a configured judging station.')
     else:
         station = 0
-    staff = role in STAFF_ROLES and not demo and not str(cid or '').startswith('demo-')
+    staff = role in STAFF_ROLES and not demo and not str(cid or '').startswith('demo-') and staff_self_service(s)
     chosen = password is not None
     # Staff get a password nobody knows until they choose one (or sign in another way).
     password = password if chosen else secrets.token_urlsafe(32 if staff else 12)
@@ -312,7 +334,8 @@ def credential_view(s, credential):
     grants = event_roles.grants(s, aid)
     shared = auth_db(s).execute("SELECT 1 FROM account_grants WHERE account_id=? AND dataset!='rehearsal' LIMIT 1",(aid,)).fetchone()
     can_manage = bool(grants) and (active_dataset(s) != 'rehearsal' or shared is None)
-    return row | {'account_id': aid, 'account_type': event_roles.account_type(s, aid), 'grants': grants, 'can_manage_password': can_manage}
+    return row | {'account_id': aid, 'account_type': event_roles.account_type(s, aid), 'grants': grants, 'can_manage_password': can_manage,
+                  'hashed_only': hashed_only(s, {'id': row['id'], 'account_id': aid, 'role': row.get('role', '')})}
 
 
 def create_staff(s, body, ident):
@@ -330,9 +353,9 @@ def create_staff(s, body, ident):
     # The original credential role remains for old clients; grants are the
     # authority. Prefer a shared role when this account has shared duties.
     initial = next((g for g in assignments if g['dataset'] == 'global'), assignments[0])
-    if body.get('password') is not None:
+    if body.get('password') is not None and staff_self_service(s):
         raise ValueError(STAFF_HASHED_ONLY)
-    result = create_credential(s, initial['role'], body.get('label'), station=initial['station'])
+    result = create_credential(s, initial['role'], body.get('label'), password=body.get('password'), station=initial['station'])
     aid = result['credential']['id']
     db = auth_db(s)
     db.execute('DELETE FROM account_grants WHERE account_id=?', (aid,))
@@ -782,7 +805,7 @@ def handle_post(s,h,path,b):
             if action=='create-staff':
                 result=create_staff(s,b,ident)
             elif action=='create':
-                if b.get('role') in STAFF_ROLES and b.get('password') is not None:
+                if b.get('role') in STAFF_ROLES and b.get('password') is not None and staff_self_service(s):
                     raise ValueError(STAFF_HASHED_ONLY)
                 result=create_credential(s,b.get('role'),b.get('label'),b.get('pair',0),b.get('member',0),b.get('password'),station=b.get('station',0))
             elif action in ('reset','revoke'):

@@ -39,6 +39,13 @@ Staff and judges choose their own password; Admin never chooses, sees or emails 
   account is refused and signs the person out, so it cannot be used to test passwords.
 - A password is never enough for the Admin dashboard when the Admin passkey
   requirement is on.
+- Choosing a password ends any unused invite link or email code for that person.
+  An invite link that Admin keeps instead of passing on still signs in once, and the
+  audit log records who created it.
+- Giving a staff role to a participant account replaces the participant password
+  (which Admin issued) with one nobody knows.
+- Local kits (`KEVENOS_HOSTED=0`, loopback only) have no invites, so Admin still
+  issues and can show staff passwords there.
 - On upgrade, the copies of staff passwords that older releases kept so Admin could
   show them are deleted at startup. Existing staff passwords keep working.
 - Participant passwords (and their QR codes), the shared Guest password and the

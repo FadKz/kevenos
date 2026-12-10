@@ -143,6 +143,41 @@ class AdminSetup(base.unittest.TestCase):
         self.start(KEVENOS_ADMIN_RECOVERY='synthetic-recovery-value-5')
         self.assertIn(('second@example.com', 'KevenOS Admin recovery was used'), [(to, subject) for to, subject, _ in self.sent])
 
+    def test_one_link_cannot_leave_a_second_session_behind(self):
+        issued, _ = self.start()
+        _, first = self.anonymous('/api/access/setup/start', {'token': issued['token']})
+        _, second = self.anonymous('/api/access/setup/start', {'token': issued['token']})
+        self.add(first, pk.Authenticator())
+        self.call('POST', '/api/access/passkeys/register/options', {}, second, status=401)
+
+    def test_bootstrap_never_promotes_an_existing_non_admin_account(self):
+        other = self.issue('desk')
+        self.grants(other['credential'], [{'role': 'organizer'}])
+        S.AUTH_DB.execute("UPDATE person_accounts SET email='owner@example.com' WHERE id=?", (other['credential']['id'],)); S.AUTH_DB.commit()
+        result, log = self.start()
+        self.assertIsNone(result)
+        self.assertIn('not promoted', log)
+        self.assertIsNone(S.AUTH_DB.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (other['credential']['id'],)).fetchone())
+
+    def test_a_short_recovery_value_does_not_block_first_setup(self):
+        result, log = self.start(KEVENOS_ADMIN_RECOVERY='short')
+        self.assertEqual(result['reason'], 'bootstrap')
+        self.assertIn('16 characters', log)
+
+    def test_an_account_without_a_sign_in_record_gets_one(self):
+        self.complete_setup()
+        aid = self.account()['id']
+        S.AUTH_DB.execute('DELETE FROM role_sessions'); S.AUTH_DB.execute('DELETE FROM access_credentials WHERE account_id=?', (aid,)); S.AUTH_DB.commit()
+        issued, _ = self.start(KEVENOS_ADMIN_RECOVERY='synthetic-recovery-value-6')
+        self.assertEqual(issued['changed'], 'credential-restored')
+        self.anonymous('/api/access/setup/start', {'token': issued['token']})
+
+    def test_demo_and_unnamed_installs_keep_the_owner_password(self):
+        self.complete_setup()
+        with patch.dict(os.environ, {'KEVENOS_DEMO_ROLE_PASSWORDS': '1'}):
+            self.assertFalse(admin_setup.owner_password_retired(S))
+        self.assertTrue(admin_setup.owner_password_retired(S))
+
     def test_owner_password_keeps_working_until_an_admin_has_a_passkey(self):
         self.login('admin', S.CFG['password'])
         self.assertFalse(admin_setup.owner_password_retired(S))

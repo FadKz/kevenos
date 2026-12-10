@@ -106,6 +106,9 @@ def _may_change(s, parent, rp_id):
     """
     if parent.get('assurance') == 'participant_qr':
         raise PermissionError('Sign in with your password to add a passkey.')
+    if parent.get('assurance') == 'setup' and not admin_setup.link_live(_db(s), parent['account_id']):
+        # A setup session only works while its 30-minute link is valid and unused.
+        raise PermissionError('This setup link has expired or was already used. Ask the server operator for a new one.')
     # An email code or an Admin's invite can replace a lost passkey; a password cannot.
     # Not for Admin accounts: a mailbox alone must not reach Admin. Another Admin removes
     # their passkeys first (Remove all passkeys), then any sign-in can add a new one.

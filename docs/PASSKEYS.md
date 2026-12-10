@@ -48,6 +48,7 @@ that browser's session, so an Admin without a passkey enrols from a password
 sign-in. The last passkey of an Admin account cannot be removed.
 
 Turn this on once every Admin has added a passkey. An Admin account without any
-passkey can still enrol one with its password. Once any Admin has a passkey, the
-`KEVENOS_PASSWORD` owner sign-in stops working in hosted mode; recovery then uses
-`KEVENOS_ADMIN_RECOVERY` (`docs/ADMIN-SETUP.md`).
+passkey can still enrol one with its password. When the first Admin is named
+with `KEVENOS_ADMIN_EMAIL` and setup is complete, the `KEVENOS_PASSWORD` owner sign-in
+stops working in hosted mode; recovery then uses `KEVENOS_ADMIN_RECOVERY`
+(`docs/ADMIN-SETUP.md`).

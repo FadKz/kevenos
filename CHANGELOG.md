@@ -8,8 +8,9 @@
   the Admin passkey requirement on by default.
 - Recover Admin access without losing data: set `KEVENOS_ADMIN_RECOVERY` to a new value
   and redeploy for a fresh setup link. Each value works once.
-- In hosted mode the `KEVENOS_PASSWORD` owner sign-in stops working once an Admin has a
-  passkey, and existing owner sessions end. See `docs/ADMIN-SETUP.md`.
+- In hosted mode with a named first Admin, the `KEVENOS_PASSWORD` owner sign-in stops
+  working once setup is complete, and existing owner sessions end. Older installs and
+  the public demo keep it. See `docs/ADMIN-SETUP.md`.
 
 - Invite staff and judges with a one-time link from Admin > People and access. The
   link is emailed when mail is configured and the person has an address, and is

@@ -2453,7 +2453,7 @@ def main():
     try:
         admin_setup.startup(sys.modules[__name__])
     except Exception as error:  # Setup must never stop the event from starting.
-        print('KevenOS admin setup failed: %s' % type(error).__name__, file=sys.stderr, flush=True)
+        print('KevenOS admin setup failed: %s: %s' % (type(error).__name__, error), file=sys.stderr, flush=True)
     startup_trace('admin-setup')
     event_assistant.recover(sys.modules[__name__])
     event_push.start(sys.modules[__name__])

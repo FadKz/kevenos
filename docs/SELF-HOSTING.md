@@ -26,8 +26,8 @@ manager or environment, without committing them:
   changing this file alone does not rotate an existing database password.
 - `KEVENOS_SECRETS_PATH`: absolute directory containing readable secret files
   `KEVENOS_PASSWORD`, `KEVENOS_GUEST_PASSWORD`, `KEVENOS_VIEW_KEY` and
-  `KEVENOS_SESSION_SECRET`. The app runs as a non-root user. `KEVENOS_PASSWORD`
-  only works until an Admin has a passkey.
+  `KEVENOS_SESSION_SECRET`. The app runs as a non-root user. With
+  `KEVENOS_ADMIN_EMAIL` set, `KEVENOS_PASSWORD` stops working once Admin setup is complete.
 - `KEVENOS_ADMIN_EMAIL` and `KEVENOS_ADMIN_NAME` (recommended): the first Admin, who
   gets a setup link in the log. `KEVENOS_ADMIN_RECOVERY` re-arms Admin access through a
   restart. See [ADMIN-SETUP.md](ADMIN-SETUP.md).

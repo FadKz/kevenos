@@ -77,9 +77,11 @@ def _admin_has_passkey(db):
 
 
 def setup_complete(s, db=None):
-    """True once an Admin has had a passkey. Then the owner password is retired (hosted)."""
+    """True once setup finished: a setup link saved a passkey, or a start with
+    KEVENOS_ADMIN_EMAIL found an Admin with a passkey. Installs that never name a
+    first Admin never complete, so their owner password is never retired by surprise."""
     db = db or _db(s)
-    return bool(_kv(db, COMPLETE_KEY)) or _admin_has_passkey(db)
+    return bool(_kv(db, COMPLETE_KEY))
 
 
 def mark_complete(db):
@@ -88,7 +90,8 @@ def mark_complete(db):
 
 
 def owner_password_retired(s, db=None):
-    return s.hosted() and setup_complete(s, db)
+    # The public demo keeps its owner password: its demo accounts are shared.
+    return s.hosted() and not s.event_access._demo_passwords() and setup_complete(s, db)
 
 
 def _code_mac(s, nonce, code):
@@ -99,10 +102,15 @@ def _recovery_digest(s, value):
     return hmac.new(s.CFG['secret'].encode(), ('admin-recovery:' + value).encode(), 'sha256').hexdigest()
 
 
-def _ensure_admin(s, db, email, name):
-    """The active account for this address with the Admin role and an active credential."""
+def _ensure_admin(s, db, email, name, restore):
+    """The active account for this address with the Admin role and an active credential.
+
+    Only recovery (restore=True) gives the Admin role to an existing account without it.
+    Returns (None, reason) when bootstrap must not touch the account."""
     access = s.event_access
     account = db.execute('SELECT * FROM person_accounts WHERE email=? AND active=1', (email,)).fetchone()
+    if account and not restore and not db.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (account['id'],)).fetchone():
+        return None, 'not-admin'
     if not account:
         created = access.create_credential(s, 'admin', name)
         aid = created['credential'].get('account_id') or db.execute(
@@ -120,6 +128,12 @@ def _ensure_admin(s, db, email, name):
         if credential:
             db.execute('UPDATE access_credentials SET active=1,lookup=?,password_hash=?,password_box=NULL,revision=revision+1 WHERE id=?',
                        (access.lookup(s, password), access.password_hash(password), credential['id']))
+        else:
+            # Give the account a sign-in record (with a password nobody knows) so a session can be made.
+            cid = access.create_credential(s, 'admin', account['label'], password=password)['credential']['id']
+            db.execute('DELETE FROM account_grants WHERE account_id=?', (cid,))
+            db.execute('DELETE FROM person_accounts WHERE id=?', (cid,))
+            db.execute('UPDATE access_credentials SET account_id=? WHERE id=?', (aid, cid))
         changed = changed or 'credential-restored'
     if changed:
         db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?', (aid,))
@@ -140,7 +154,7 @@ def startup(s, environment=None):
     email, recovery = admin_email(values), str(values.get('KEVENOS_ADMIN_RECOVERY', '') or '').strip()
     issued = None
     with s.LOCK, database.named_lock(db, 'admin-setup'), db:
-        if not _kv(db, COMPLETE_KEY) and _admin_has_passkey(db):
+        if not _kv(db, COMPLETE_KEY) and email and _admin_has_passkey(db):
             mark_complete(db)
         complete = setup_complete(s, db)
         digest = _recovery_digest(s, recovery) if recovery else ''
@@ -154,12 +168,19 @@ def startup(s, environment=None):
         if not email:
             _log('KEVENOS_ADMIN_RECOVERY is set but KEVENOS_ADMIN_EMAIL is not. Set the address of the Admin to recover.')
             return None
-        if len(recovery) > 0 and len(recovery) < 16 and reason == 'recovery':
-            _log('KEVENOS_ADMIN_RECOVERY must be at least 16 characters. Nothing was changed.')
-            return None
+        if reason == 'recovery' and len(recovery) < 16:
+            _log('KEVENOS_ADMIN_RECOVERY must be at least 16 characters. It was ignored.')
+            reason = '' if complete else 'bootstrap'
+            if not reason:
+                return None
         if not public_origin.configured():
+            _log('set KEVENOS_PUBLIC_URL to the https:// address first. No setup link was issued.')
             return None
-        aid, changed = _ensure_admin(s, db, email, admin_name(values))
+        aid, changed = _ensure_admin(s, db, email, admin_name(values), restore=reason == 'recovery')
+        if not aid:
+            _log('%s belongs to an account without the Admin role, so it was not promoted. Give it the Admin role, '
+                 'use another address, or use KEVENOS_ADMIN_RECOVERY.' % email)
+            return None
         if reason == 'bootstrap':
             expiry = auth_store.challenge_expiry(db, 'admin.setup', aid)
             if expiry:
@@ -237,8 +258,16 @@ def handle_post(s, h, path, body):
 
 
 def passkey_saved(s, db, account_id, assurance):
-    """Called inside passkeys.register's transaction."""
+    """Called inside passkeys.register's transaction, after this session was upgraded."""
+    if assurance != 'setup':
+        return
     if db.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (account_id,)).fetchone():
         mark_complete(db)
-    if assurance == 'setup':
-        auth_store.revoke_challenges(db, 'admin.setup', account_id)
+    auth_store.revoke_challenges(db, 'admin.setup', account_id)
+    # Any other session started from the same link ends here.
+    db.execute("""DELETE FROM role_sessions WHERE assurance='setup' AND credential_id IN
+                  (SELECT id FROM access_credentials WHERE account_id=?)""", (account_id,))
+
+
+def link_live(db, account_id):
+    return auth_store.challenge_expiry(db, 'admin.setup', account_id) is not None

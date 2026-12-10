@@ -6,27 +6,32 @@ secret goes into environment variables for this; KevenOS creates the secrets its
 ## First Admin
 
 1. Set `KEVENOS_ADMIN_EMAIL` (and optionally `KEVENOS_ADMIN_NAME`) and start the server.
-2. While no Admin has a passkey, each start makes sure that person has an Admin account
-   and prints a setup link to the server log:
+2. Until setup is complete, each start makes sure that person has an Admin account and
+   prints a setup link to the server log. An existing account with that address that does
+   not hold Admin is never promoted by this; the log says so.
+   The log line looks like:
    `KevenOS admin setup: first Admin setup for … Open within 30 minutes: https://…/welcome#setup=…`
    With mail configured (`docs/MAIL.md`) the link is also emailed to that address with a
    6-digit code, and the page asks for the code, so a leaked log line alone is not enough.
 3. Open the link, press Continue and save a passkey. Admin opens after that.
 
-The link lasts 30 minutes and is used up when the passkey is saved. A start while a link
-is still valid does not issue another one; after it expires, restart for a new one.
+The link lasts 30 minutes and is used up when the passkey is saved; any other session
+started from it ends then. A start while a link is still valid does not issue another
+one; after it expires, restart for a new one.
 
 Naming the first Admin also turns the Admin passkey requirement on
 (`KEVENOS_ADMIN_PASSKEY_REQUIRED` defaults to on when `KEVENOS_ADMIN_EMAIL` is set; set it
-to `0` to opt out). Once an Admin has a passkey, setup is complete and
+to `0` to opt out). Setup is complete when a setup link saves a passkey, or when a start
+with `KEVENOS_ADMIN_EMAIL` set finds an Admin who already has one. Then
 `KEVENOS_ADMIN_EMAIL` is ignored (the log says it can be removed). On Vercel the variable
 stays set until you delete it in the project settings; that is harmless.
 
 ## The owner password is retired
 
-`KEVENOS_PASSWORD` keeps working as the owner sign-in until an Admin account has a
-passkey. From then on, in hosted mode, it no longer signs in and existing owner sessions
-end. Use recovery (below) instead. Local event kits (not hosted) are unchanged.
+`KEVENOS_PASSWORD` keeps working as the owner sign-in until setup is complete. From then
+on, in hosted mode, it no longer signs in and existing owner sessions end. Use recovery
+(below) instead. Installs that never set `KEVENOS_ADMIN_EMAIL`, the public demo
+(`KEVENOS_DEMO_ROLE_PASSWORDS=1`) and local event kits keep the owner password.
 
 ## Recovering Admin access
 

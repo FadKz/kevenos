@@ -50,6 +50,11 @@ jobs:
           KEVENOS_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
           KEVENOS_TEST_SCHEMA_PREFIX: kevenos_ci
         run: python tools/qualify_postgres.py
+      - name: Qualify sign-in across two instances
+        env:
+          KEVENOS_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+          KEVENOS_TEST_SCHEMA_PREFIX: kevenos_ci
+        run: python tools/qualify_auth.py
       - name: Install Node dependencies
         run: npm ci
       - name: Install live-display dependencies

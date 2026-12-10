@@ -63,6 +63,24 @@ class AccountLinks(base.unittest.TestCase):
 
     # ---- invites ----
 
+    def test_becoming_admin_or_saving_an_admin_passkey_ends_older_invites(self):
+        issued, _ = self.person([{'role': 'organizer'}])
+        aid = issued['credential']['id']
+        invite, _ = self.call('POST', '/api/admin/accounts/invite', {'id': aid})
+        token, _ = self.secret(invite['url'], 'invite')
+        self.call('POST', '/api/admin/accounts', {'action': 'roles', 'id': aid, 'revision': self.revision(aid),
+                                                  'reason': 'Promote', 'grants': [{'role': 'admin'}, {'role': 'organizer'}]})
+        self.anonymous('/api/access/invite/accept', {'token': token}, status=403)
+        # An invite emailed to the Admin themselves ends once they save a passkey.
+        self.set_email(issued, 'admin@example.com')
+        emailed = lambda: self.secret(next(l for l in self.sent[-1][2].splitlines() if '/welcome#invite=' in l), 'invite')[0]
+        self.call('POST', '/api/admin/accounts/invite', {'id': aid, 'send': True})
+        _, cookie = self.anonymous('/api/access/invite/accept', {'token': emailed()})
+        self.call('POST', '/api/admin/accounts/invite', {'id': aid, 'send': True})
+        token = emailed()
+        self.add(cookie, pk.Authenticator())
+        self.anonymous('/api/access/invite/accept', {'token': token}, status=403)
+
     def test_invite_link_is_shared_when_not_emailed_and_works_once(self):
         issued, _ = self.person([{'role': 'judge', 'station': 2}])
         invite, _ = self.call('POST', '/api/admin/accounts/invite', {'id': issued['credential']['id']})

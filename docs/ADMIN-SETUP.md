@@ -13,6 +13,9 @@ secret goes into environment variables for this; KevenOS creates the secrets its
    `KevenOS admin setup: first Admin setup for … Open within 30 minutes: https://…/welcome#setup=…`
    With mail configured (`docs/MAIL.md`) the link is also emailed to that address with a
    6-digit code, and the page asks for the code, so a leaked log line alone is not enough.
+   The code is never logged. If the email cannot be sent, the link is withdrawn and the
+   log says so: fix mail and restart (for recovery, set a new `KEVENOS_ADMIN_RECOVERY`
+   value).
 3. Open the link, press Continue and save a passkey. Admin opens after that.
 
 The link lasts 30 minutes and is used up when the passkey is saved; any other session
@@ -21,8 +24,9 @@ one; after it expires, restart for a new one.
 
 Naming the first Admin also turns the Admin passkey requirement on
 (`KEVENOS_ADMIN_PASSKEY_REQUIRED` defaults to on when `KEVENOS_ADMIN_EMAIL` is set; set it
-to `0` to opt out). Setup is complete when a setup link saves a passkey, or when a start
-with `KEVENOS_ADMIN_EMAIL` set finds an Admin who already has one. Then
+to `0` to opt out). Setup is complete when any Admin account saves a passkey while
+`KEVENOS_ADMIN_EMAIL` is set (through the setup link or otherwise), or when a start with
+`KEVENOS_ADMIN_EMAIL` set finds an Admin who already has one. Then
 `KEVENOS_ADMIN_EMAIL` is ignored (the log says it can be removed). On Vercel the variable
 stays set until you delete it in the project settings; that is harmless.
 

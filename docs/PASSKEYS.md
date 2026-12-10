@@ -34,6 +34,8 @@ dashboard straight away can reach the list at `/home#passkeys`.
 - Admin can remove every passkey of an account (lost device, changed address)
   in People and access (accounts API action `reset-passkeys`). This also signs the
   person out.
+- Removing a passkey on Home signs out the account's other sessions, since any of them
+  may have started with it. Renaming one does not.
 - Linking two accounts removes the passkeys of the retired source account.
 - The owner sign-in (`KEVENOS_PASSWORD`) and the shared Guest access
   cannot hold passkeys.
@@ -48,7 +50,13 @@ that browser's session, so an Admin without a passkey enrols from a password
 sign-in. The last passkey of an Admin account cannot be removed.
 
 Turn this on once every Admin has added a passkey. An Admin account without any
-passkey can still enrol one with its password. When the first Admin is named
+passkey can still enrol one with its password. The owner sign-in (`KEVENOS_PASSWORD`)
+opens Admin, in hosted mode, only until some Admin account has a passkey. After that it
+sees Home like any other password session. If every Admin passkey is lost, use
+`KEVENOS_ADMIN_RECOVERY` (which needs `KEVENOS_ADMIN_EMAIL`; see `docs/ADMIN-SETUP.md`), or
+set `KEVENOS_ADMIN_PASSKEY_REQUIRED=0` and restart, so the owner password opens Admin
+until you have added a new passkey. When an Admin saves a passkey, or an account becomes Admin, any
+invite or email code still pending for that account stops working. When the first Admin is named
 with `KEVENOS_ADMIN_EMAIL` and setup is complete, the `KEVENOS_PASSWORD` owner sign-in
 stops working in hosted mode; recovery then uses `KEVENOS_ADMIN_RECOVERY`
 (`docs/ADMIN-SETUP.md`).

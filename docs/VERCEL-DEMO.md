@@ -61,6 +61,23 @@ role: `admin`, `organizer`, `scoring`, `registration`, `judge`, `participant`
 and `guest`. This behavior requires `KEVENOS_DEMO_ROLE_PASSWORDS=1`, which the
 Vercel entrypoint sets; normal deployments retain the stronger password rules.
 
+### Sign-in on the demo
+
+The demo keeps the role-named passwords and the owner password, and leaves the
+newer sign-in methods inactive:
+
+- Mail is always off, so there are no emailed invites or email codes.
+- Do not set `KEVENOS_ADMIN_EMAIL` or `KEVENOS_ADMIN_RECOVERY` on the demo. The
+  Admin passkey requirement stays off without them.
+- Do not configure single sign-on (`KEVENOS_OIDC_*`).
+
+Passkeys work on the demo's own hostname. A passkey saved on Production does not
+work on a Preview URL, and the reverse is also true. Preview data is disposable anyway.
+
+`tools/vercel_entrypoint.py` is only for this demo. Run a real event as described in
+[SELF-HOSTING.md](SELF-HOSTING.md), where mail, the first Admin and single sign-on
+can be configured.
+
 ## Verify
 
 1. Confirm the Vercel deployment was built from the expected `main` commit.

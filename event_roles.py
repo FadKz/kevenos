@@ -65,6 +65,14 @@ def enrich(s,out,c):
     if c is None:
         out.update(account_id='owner-recovery',account_label='Owner',account_revision=1,
           grants=[dict(role=r,dataset='global',station=0,pair=0,member=0) for r in ('admin','organizer','scoring','registration')])
+        # The owner password has no passkey of its own. Once an Admin has one, the
+        # Admin passkey requirement covers the owner password too (outside the demo).
+        import admin_setup  # imported here: admin_setup's imports lead back to this module
+        if (s.hosted() and auth_store.admin_passkey_required() and not s.event_access._demo_passwords()
+                and admin_setup._admin_has_passkey(db)):
+            out['grants']=[g for g in out['grants'] if g['role']!='admin']
+            out['passkey_required']=True
+            if out['role']=='admin':out['role']='home'
         return out
     aid=ensure_account(db,c)
     account=db.execute('SELECT * FROM person_accounts WHERE id=? AND active=1',(aid,)).fetchone()
@@ -196,6 +204,16 @@ def revoke_sessions(db,aid):
 
 
 
+def revoke_other_sessions(db,aid,keep_digest):
+    """End every session of the account except the one making the change.
+
+    Used when a person removes a passkey or a single sign-on link: sessions do not
+    record how they started, so any of them may have come from what was removed."""
+    others="SELECT digest FROM role_sessions WHERE digest<>? AND credential_id IN (SELECT id FROM access_credentials WHERE account_id=?)"
+    db.execute('UPDATE access_profiles SET revoked=1 WHERE parent_digest IN ('+others+')',(keep_digest,aid))
+    db.execute('DELETE FROM role_sessions WHERE digest<>? AND credential_id IN (SELECT id FROM access_credentials WHERE account_id=?)',(keep_digest,aid))
+
+
 def account_type(s, aid):
     db = s.event_access.auth_db(s)
     assigned = {row[0] for row in db.execute('SELECT role FROM account_grants WHERE account_id=?', (aid,))}
@@ -312,6 +330,13 @@ def handle(s,h,path,body=None):
                 db.execute('UPDATE account_grants SET account_id=? WHERE account_id=?',(aid,source))
                 # A passkey proves the source person only; it must never unlock the retained account.
                 db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='passkey'",(source,))
+                # Single sign-on links move with the person (with SSO required they may be the only
+                # way in), except onto an account that holds Admin or has a passkey: those accounts
+                # are never linked without the person, so the link is dropped and made again on Home.
+                guarded=db.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'",(aid,)).fetchone() or \
+                    db.execute("SELECT 1 FROM account_identities WHERE account_id=? AND kind='passkey'",(aid,)).fetchone()
+                if guarded:
+                    db.execute("DELETE FROM account_identities WHERE account_id=? AND kind='oidc'",(source,))
                 db.execute('UPDATE account_identities SET account_id=? WHERE account_id=?',(aid,source))
                 db.execute('UPDATE access_credentials SET active=0,password_box=NULL WHERE account_id=?',(source,))
                 db.execute('UPDATE person_accounts SET active=0,revision=revision+1 WHERE id=?',(source,))
@@ -332,6 +357,10 @@ def handle(s,h,path,body=None):
             if not was_staff:
                 # A participant password that Admin issued (and may know) must not become a staff password.
                 s.event_access.forget_known_passwords(s,db,aid)
+            if not any(g['role']=='admin' for g in old) and any(g['role']=='admin' for g in grants(s,aid)):
+                # An invite or email code issued while this was an ordinary account must not open Admin.
+                auth_store.revoke_challenges(db,'invite',aid)
+                auth_store.revoke_challenges(db,'email.signin',aid)
             db.execute('UPDATE person_accounts SET revision=revision+1 WHERE id=?',(aid,))
             revoke_sessions(db,aid)
             if shared_confirmation_required:

@@ -50,6 +50,8 @@ def prepare(environment: MutableMapping[str, str], scratch: Path = Path("/tmp/ke
         KEVENOS_ASSISTANT_ENABLED="0",
         KEVENOS_SMTP_ENABLED="0",
         KEVENOS_PUSH_ENABLED="0",
+        # Vercel overwrites X-Forwarded-For with the visitor's address.
+        KEVENOS_CLIENT_IP_HEADER="X-Forwarded-For",
         KEVENOS_DEMO_ROLE_PASSWORDS="1",
         KEVENOS_STABLE_DEMO_CONTEXT="1",
         KEVENOS_DATA=str(data_dir),

@@ -2439,6 +2439,10 @@ def main():
     except RuntimeError as error:
         print("KevenOS cannot start: %s" % error, file=sys.stderr, flush=True)
         raise SystemExit(2) from None
+    if hosted() and not event_access.client_ip_header() and os.environ.get("KEVENOS_TRUST_CF_HEADERS") != "1":
+        print("KevenOS: sign-in limits count the connecting address. Behind a reverse proxy, set "
+              "KEVENOS_CLIENT_IP_HEADER (see docs/SELF-HOSTING.md) so one visitor's mistakes do not slow everyone down.",
+              file=sys.stderr, flush=True)
     startup_trace('configuration')
     srv = EventHTTPServer((a.host, CFG["port"]), Handler)
     srv.daemon_threads = True

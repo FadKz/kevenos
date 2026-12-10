@@ -57,8 +57,11 @@ provider account is linked to an existing KevenOS account, which happens in one 
 Anyone else is told to ask the event Admin for an invite. A new link sends a notice to the
 account's email address when mail is configured. Links are stored by the provider's
 subject (Entra: tenant and object ID), never by email, so a later change of address does
-not move the link. People unlink on Home; Admin sees and removes links in
-**People and access** (the person is signed out).
+not move the link. People unlink on Home, which signs out their other sessions; Admin sees
+and removes links in **People and access** (the person is signed out). Linking two
+accounts in People and access moves the retired account's links to the kept account,
+unless the kept account holds Admin or has a passkey. Then the links are removed, and the
+person links again from Home.
 
 ## Admin and passkeys
 

@@ -23,6 +23,8 @@ services:
       KEVENOS_DB_BACKEND: postgres
       KEVENOS_DATABASE_URL: ${KEVENOS_DATABASE_URL:?Set KEVENOS_DATABASE_URL}
       KEVENOS_SECRETS_DIR: /run/secrets/kevenos
+      # Caddy sets X-Forwarded-For to the visitor's address; sign-in limits count per visitor.
+      KEVENOS_CLIENT_IP_HEADER: X-Forwarded-For
     volumes:
       - kevenos_data:/data
       - ${KEVENOS_SECRETS_PATH:?Set KEVENOS_SECRETS_PATH}:/run/secrets/kevenos:ro

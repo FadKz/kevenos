@@ -209,6 +209,33 @@ class Oidc(unittest.TestCase):
         self.assertEqual(self.finish(query, browser, self.claims('authentik', query, sub='ak-2'), cookie=cookie)[0], '/home?sso=expired')
         self.call('POST', oidc.UNLINK, {'id': mine['linked'][0]['id']}, cookie, dashboard='home')
         self.assertEqual(self.sign_in('authentik', sub='ak-1'), ('/?sso=not-linked', None))
+        # The session that came through the removed link has ended; the one that removed it has not.
+        self.assertFalse(access.request('GET', '/api/access/me', cookie=signed, auto_context=False)[1].get('authenticated'))
+        self.assertTrue(self.me(cookie)['authenticated'])
+
+    def test_linking_accounts_drops_the_source_sso_links(self):
+        retained, _ = self.person([{'role': 'admin'}])
+        source, cookie = self.person([{'role': 'registration'}])
+        query, browser = self.begin('authentik', cookie, link=True)
+        self.finish(query, browser, self.claims('authentik', query, sub='ak-source'), cookie=cookie)
+        aid, sid = retained['credential']['id'], source['credential']['id']
+        self.call('POST', '/api/admin/accounts', {'action': 'link', 'id': aid, 'revision': self.revision(aid),
+            'source_id': sid, 'source_revision': self.revision(sid), 'reason': 'Same verified person',
+            'confirm': 'LINK AND RETIRE SOURCE PASSWORD'})
+        self.assertIsNone(S.AUTH_DB.execute("SELECT 1 FROM account_identities WHERE kind='oidc'").fetchone())
+        self.assertEqual(self.sign_in('authentik', sub='ak-source'), ('/?sso=not-linked', None))
+
+    def test_linking_ordinary_accounts_moves_the_sso_link_with_the_person(self):
+        retained, _ = self.person([{'role': 'organizer'}])
+        source, cookie = self.person([{'role': 'registration'}])
+        query, browser = self.begin('authentik', cookie, link=True)
+        self.finish(query, browser, self.claims('authentik', query, sub='ak-moved'), cookie=cookie)
+        aid, sid = retained['credential']['id'], source['credential']['id']
+        self.call('POST', '/api/admin/accounts', {'action': 'link', 'id': aid, 'revision': self.revision(aid),
+            'source_id': sid, 'source_revision': self.revision(sid), 'reason': 'Same verified person',
+            'confirm': 'LINK AND RETIRE SOURCE PASSWORD'})
+        _, signed = self.sign_in('authentik', sub='ak-moved')
+        self.assertEqual(self.me(signed)['account_id'], aid)
 
     def test_admin_can_see_and_remove_linked_sign_ins(self):
         issued, cookie = self.person([{'role': 'organizer'}])

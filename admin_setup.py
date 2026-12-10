@@ -22,6 +22,7 @@ KEVENOS_PASSWORD owner sign-in no longer works in hosted mode, and existing owne
 sessions end.
 """
 import hmac
+import os
 import json
 import secrets
 import sys
@@ -122,6 +123,9 @@ def _ensure_admin(s, db, email, name, restore):
     if not db.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (aid,)).fetchone():
         db.execute("INSERT INTO account_grants(account_id,role,dataset,station,pair,member,subject) VALUES(?,'admin','global',0,0,0,'')", (aid,))
         changed = 'admin-restored'
+        # As for any account that becomes Admin: older invites and email codes end.
+        auth_store.revoke_challenges(db, 'invite', aid)
+        auth_store.revoke_challenges(db, 'email.signin', aid)
     if not db.execute('SELECT 1 FROM access_credentials WHERE account_id=? AND active=1', (aid,)).fetchone():
         credential = db.execute('SELECT * FROM access_credentials WHERE account_id=? ORDER BY created DESC LIMIT 1', (aid,)).fetchone()
         password = secrets.token_urlsafe(24)
@@ -209,7 +213,11 @@ def startup(s, environment=None):
             'KevenOS Admin setup', '', 'Open this link within 30 minutes:', url, '', 'Then enter this code: ' + code, '',
             'You will be asked to save a passkey. If you did not expect this, tell the people who run your KevenOS server.']))
         if status != 'sent':
-            _log('the setup email could not be sent (%s). Use this code with the link: %s' % (status, code))
+            # The code is never logged: the link and the code together would sit in one log.
+            with s.LOCK, db:
+                auth_store.revoke_challenges(db, 'admin.setup', aid)
+            _log('the setup email could not be sent (%s), so the link above was withdrawn. Fix mail, then %s.' % (
+                status, 'set a new KEVENOS_ADMIN_RECOVERY value and restart' if reason == 'recovery' else 'restart for a new link'))
         if reason == 'recovery':
             for other in others:
                 event_mail.send_system(s, other, 'KevenOS Admin recovery was used', '\n'.join([
@@ -259,10 +267,18 @@ def handle_post(s, h, path, body):
 
 def passkey_saved(s, db, account_id, assurance):
     """Called inside passkeys.register's transaction, after this session was upgraded."""
+    is_admin = db.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (account_id,)).fetchone()
+    if is_admin:
+        # From now on this Admin signs in with the passkey. Links that could open the
+        # account another way (an invite shared before, a pending email code) end here.
+        auth_store.revoke_challenges(db, 'invite', account_id)
+        auth_store.revoke_challenges(db, 'email.signin', account_id)
+        # On a named install, setup is complete as soon as an Admin has a passkey, however
+        # it was added, rather than at the next start.
+        if assurance == 'setup' or os.environ.get('KEVENOS_ADMIN_EMAIL', '').strip():
+            mark_complete(db)
     if assurance != 'setup':
         return
-    if db.execute("SELECT 1 FROM account_grants WHERE account_id=? AND role='admin'", (account_id,)).fetchone():
-        mark_complete(db)
     auth_store.revoke_challenges(db, 'admin.setup', account_id)
     # Any other session started from the same link ends here.
     db.execute("""DELETE FROM role_sessions WHERE assurance='setup' AND credential_id IN

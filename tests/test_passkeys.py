@@ -233,8 +233,38 @@ class Passkeys(base.unittest.TestCase):
         self.call('GET', '/api/admin/credentials', cookie=signed, dashboard='admin')
         data, _ = self.call('POST', '/api/access/passkeys/manage', {'action': 'remove', 'id': added['id']}, signed, status=400)
         self.assertIn('Admin', data['error'])
-        # Without KEVENOS_ADMIN_EMAIL (an older install) the owner password is not retired.
-        self.call('GET', '/api/admin/credentials', cookie=self.admin)
+        # Without KEVENOS_ADMIN_EMAIL (an older install) the owner password is not retired, but
+        # once an Admin has a passkey the requirement covers it too: it no longer opens Admin.
+        me, _ = self.call('GET', '/api/access/me', cookie=self.admin, dashboard='home')
+        self.assertTrue(me['passkey_required'])
+        self.call('GET', '/api/admin/credentials', cookie=self.admin, dashboard='admin', status=403)
+        self.call('POST', '/api/access/passkeys/manage', {'action': 'rename', 'id': added['id'], 'label': 'x'}, self.admin, status=403)
+
+    def test_owner_password_opens_admin_until_an_admin_has_a_passkey(self):
+        env = patch.dict(os.environ, {'KEVENOS_ADMIN_PASSKEY_REQUIRED': '1'})
+        env.start(); self.addCleanup(env.stop)
+        self.call('GET', '/api/admin/credentials', cookie=self.admin, dashboard='admin')
+        _, cookie = self.person([{'role': 'judge', 'station': 1}])
+        self.add(cookie, Authenticator())
+        # A passkey on a non-Admin account changes nothing for the owner password.
+        self.call('GET', '/api/admin/credentials', cookie=self.admin, dashboard='admin')
+
+    def test_removing_a_passkey_ends_the_accounts_other_sessions(self):
+        issued, cookie = self.person([{'role': 'judge', 'station': 2}])
+        first, second = Authenticator(), Authenticator()
+        added = self.add(cookie, first)
+        self.add(cookie, second, label='Phone')
+        _, stolen = self.passkey_login(first)
+        self.call('GET', '/api/access/me', cookie=stolen, dashboard='judge')
+        _, mine = self.passkey_login(second)
+        self.call('POST', '/api/access/passkeys/manage', {'action': 'remove', 'id': added['id']}, mine)
+        self.call('GET', '/api/access/passkeys', cookie=stolen, status=401)
+        self.call('GET', '/api/access/passkeys', cookie=mine)
+        # A rename ends nothing.
+        listed, _ = self.call('GET', '/api/access/passkeys', cookie=mine)
+        _, other = self.passkey_login(second)
+        self.call('POST', '/api/access/passkeys/manage', {'action': 'rename', 'id': listed['passkeys'][0]['id'], 'label': 'Phone 2'}, mine)
+        self.call('GET', '/api/access/passkeys', cookie=other)
 
     def test_admin_keeps_password_access_while_the_requirement_is_off(self):
         issued, cookie = self.person([{'role': 'admin'}])

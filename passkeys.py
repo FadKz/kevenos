@@ -27,6 +27,7 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, Authentica
 import account_links
 import admin_setup
 import auth_store
+import database
 import public_origin
 
 BASE = '/api/access/passkeys'
@@ -307,7 +308,9 @@ def manage(s, h, body, rp):
         raise ValueError('Choose rename or remove.')
     rp_id, _ = rp
     db = _db(s)
-    with s.LOCK, db:
+    # Serialized across instances, so two removals at once cannot both see a second
+    # passkey and leave an Admin with none.
+    with s.LOCK, database.named_lock(db, 'passkey-manage'), db:
         parent = _signed_in(s, h)
         if not parent:
             return
@@ -323,6 +326,8 @@ def manage(s, h, body, rp):
             if holds_admin and len(mine) == 1:
                 raise ValueError('Keep at least one passkey while you hold Admin access.')
             db.execute('DELETE FROM account_identities WHERE id=?', (target['id'],))
+            # A session started with the removed passkey must not outlive it.
+            s.event_access.event_roles.revoke_other_sessions(db, parent['account_id'], parent['digest'])
         s.audit('account', 'passkey-' + ('renamed' if body['action'] == 'rename' else 'removed'),
                 json.dumps({'account_id': parent['account_id'], 'identity': target['id']}))
     h.send(200, {'ok': True})

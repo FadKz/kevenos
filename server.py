@@ -18,6 +18,7 @@ import public_origin
 import auth_store
 import passkeys
 import account_links
+import oidc
 import admin_setup
 import event_mail
 import event_workspace
@@ -1904,6 +1905,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if account_links.handle_get(sys.modules[__name__], self, path):
                 return
+            if oidc.handle_get(sys.modules[__name__], self, path, q):
+                return
             if path == "/welcome":
                 return self.page("welcome.html")
             if event_access.handle_get(sys.modules[__name__], self, path, q):
@@ -2139,6 +2142,8 @@ class Handler(BaseHTTPRequestHandler):
             if passkeys.handle_post(sys.modules[__name__], self, path, b):
                 return
             if account_links.handle_post(sys.modules[__name__], self, path, b):
+                return
+            if oidc.handle_post(sys.modules[__name__], self, path, b):
                 return
             if admin_setup.handle_post(sys.modules[__name__], self, path, b):
                 return

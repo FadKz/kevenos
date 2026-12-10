@@ -237,4 +237,5 @@ def admin_passkey_required():
 SIGN_IN_PATHS = ('/api/access/passkeys/login/options', '/api/access/passkeys/login',
                  '/api/access/invite/peek', '/api/access/invite/accept',
                  '/api/access/email/start', '/api/access/email/verify',
-                 '/api/access/setup/peek', '/api/access/setup/start')
+                 '/api/access/setup/peek', '/api/access/setup/start',
+                 '/api/access/oidc/start', '/api/access/oidc/callback')

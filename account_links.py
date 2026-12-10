@@ -104,7 +104,8 @@ def handle_get(s, h, path):
     if not s.hosted():
         h.send(404, {'error': 'not found'}); return True
     h.send(200, {'email': mail_available() and bool(public_origin.configured()),
-                 'passkeys': bool(public_origin.configured())})
+                 'passkeys': bool(public_origin.configured()),
+                 'sso': s.oidc.offered() if public_origin.configured() else []})
     return True
 
 
@@ -343,7 +344,7 @@ def email_start(s, h, body):
         account = db.execute('SELECT * FROM person_accounts WHERE email=? AND active=1', (email,)).fetchone()
         _, credential = _account(s, db, account['id']) if account else (None, None)
         roles = _roles(s, account['id']) if credential else []
-        if credential and roles and 'guest' not in roles:
+        if credential and roles and 'guest' not in roles and not s.oidc.staff_blocked(s, credential):
             code, nonce = '%06d' % secrets.randbelow(1000000), secrets.token_hex(16)
             flow = auth_store.issue_challenge(s, db, 'email.signin', {'attempts': 0, 'nonce': nonce, 'code': _code_mac(s, nonce, code)},
                                               EMAIL_TTL, subject=account['id'])
@@ -374,7 +375,7 @@ def email_verify(s, h, body):
             row = db.execute("SELECT subject FROM auth_challenges WHERE digest=?", (auth_store._digest(s, 'challenge', body['flow']),)).fetchone()
             aid = row['subject'] if row else None
             account, credential = _account(s, db, aid) if aid else (None, None)
-            if credential and _roles(s, aid) and auth_store.consume_challenge(s, db, 'email.signin', body['flow'], subject=aid):
+            if credential and _roles(s, aid) and not s.oidc.staff_blocked(s, credential) and auth_store.consume_challenge(s, db, 'email.signin', body['flow'], subject=aid):
                 token, ttl = _sign_in(s, h, db, credential, 'email')
                 s.audit('account', 'email-signin', json.dumps({'account_id': aid}))
                 result = token, ttl, credential
@@ -391,7 +392,7 @@ def email_verify(s, h, body):
 def notify_passkey_added(s, account_id, label, assurance, replaced):
     """Tell the account's address when a passkey was added to an account that already had one,
     through an email code or an invite. Sent in the background."""
-    if assurance not in ('email', 'invite') or not replaced or not mail_available():
+    if assurance not in ('email', 'invite', 'oidc') or not replaced or not mail_available():
         return
     db = _db(s)
     with s.LOCK:
@@ -400,5 +401,5 @@ def notify_passkey_added(s, account_id, label, assurance, replaced):
         return
     threading.Thread(target=event_mail.send_system, daemon=True, args=(s, row['email'], 'A passkey was added to your KevenOS account', '\n'.join([
         'KevenOS account notice', '', 'A passkey named "' + label + '" was added to your account after signing in with ' +
-        ('an email code.' if assurance == 'email' else 'an invite link.'), '',
+        {'email': 'an email code.', 'invite': 'an invite link.'}.get(assurance, 'single sign-on.'), '',
         'If this was not you, tell the event Admin now so they can remove it.']))).start()

@@ -121,7 +121,7 @@ class Instance:
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise Failed("%s exited during start:\n%s" % (self.name, self.log()))
-            if "  Database  " in self.log():
+            if "Startup services" in self.log():  # stderr, flushed; printed once start-up is done
                 status, _, headers = self.raw("GET", "/api/access/me")
                 if status == 200 and headers.get("x-event-context"):
                     self.context = headers["x-event-context"]
@@ -386,6 +386,7 @@ def main() -> int:
             "KEVENOS_ASSISTANT_ENABLED": "0",
             "KEVENOS_PUSH_ENABLED": "0",
             "KEVENOS_QUALIFY_OUTBOX": str(outbox.path),
+            "PYTHONUNBUFFERED": "1",
             "TZ": "UTC",
         })
         a, b = Instance("A", folder, environment), Instance("B", folder, environment)

@@ -233,7 +233,7 @@ class Passkeys(base.unittest.TestCase):
         self.call('GET', '/api/admin/credentials', cookie=signed, dashboard='admin')
         data, _ = self.call('POST', '/api/access/passkeys/manage', {'action': 'remove', 'id': added['id']}, signed, status=400)
         self.assertIn('Admin', data['error'])
-        # Owner recovery stays available until phase 5 replaces it.
+        # Without KEVENOS_ADMIN_EMAIL (an older install) the owner password is not retired.
         self.call('GET', '/api/admin/credentials', cookie=self.admin)
 
     def test_admin_keeps_password_access_while_the_requirement_is_off(self):

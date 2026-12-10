@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlparse
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import admin_setup
 import auth_store
 import event_config
 import participant_companion
@@ -326,6 +327,8 @@ def root_session(s, headers):
         return None
     with s.LOCK:
         r = auth_db(s).execute('SELECT * FROM role_sessions WHERE digest=? AND expires>?',(s.credential_digest(token),time.time())).fetchone()
+        if r and r['credential_id']=='owner-recovery' and admin_setup.owner_password_retired(s):
+            return None
         if not r or (r['assurance']=='participant_qr' and r['dataset'] != active_dataset(s)) or (s.hosted() and r['legacy_gate']) or (r['legacy_gate'] and r['role'] in ('admin','desk') and not s.site_ok(headers)):
             return None
         out = dict(r)
@@ -665,7 +668,7 @@ def handle_post(s,h,path,b):
                 if role:
                     box = c['password_box'] if c['password_box'] is not None else seal_password(s, pw, cid, c['revision'], c['dataset'])
                     auth_db(s).execute('UPDATE access_credentials SET last_used=?,password_box=? WHERE id=?',(time.time(),box,cid))
-            elif s.match_secret(pw,s.CFG['password']):
+            elif s.match_secret(pw,s.CFG['password']) and not admin_setup.owner_password_retired(s):
                 role,cid,label='admin','owner-recovery','Owner'
             if role:
                 # Signing in replaces this browser's previous session.

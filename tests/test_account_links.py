@@ -111,17 +111,21 @@ class AccountLinks(base.unittest.TestCase):
 
     def test_admins_with_passkeys_get_emailed_invites_only_and_cannot_replace_by_email(self):
         issued, cookie = self.person([{'role': 'admin'}])
-        self.add(cookie, pk.Authenticator())
         aid = issued['credential']['id']
-        data, _ = self.call('POST', '/api/admin/accounts/invite', {'id': aid}, status=400)
-        self.assertIn('Email the invite', data['error'])
         self.set_email(issued, 'admin@example.com')
-        self.call('POST', '/api/admin/accounts/invite', {'id': aid, 'send': True})
+        _, other = self.person([{'role': 'admin'}])
+        self.add(self.login('desk', issued['password']), pk.Authenticator())
+        # The owner sign-in is retired now; another Admin (password, requirement off) continues.
+        self.admin = other
+        data, _ = self.call('POST', '/api/admin/accounts/invite', {'id': aid}, dashboard='admin', status=400)
+        self.assertIn('Email the invite', data['error'])
+        self.call('POST', '/api/admin/accounts/invite', {'id': aid, 'send': True}, dashboard='admin')
         token = self.secret(re.search(r'https://\S+', self.sent[-1][2]).group(0), 'invite')[0]
         _, invited = self.anonymous('/api/access/invite/accept', {'token': token})
         data, _ = self.call('POST', '/api/access/passkeys/register/options', {}, invited, status=403)
         self.assertIn('another Admin', data['error'])
-        self.call('POST', '/api/admin/accounts', {'action': 'reset-passkeys', 'id': aid, 'revision': self.revision(aid), 'reason': 'Lost phone'})
+        self.call('POST', '/api/admin/accounts', {'action': 'reset-passkeys', 'id': aid, 'revision': self.revision(aid),
+                                                  'reason': 'Lost phone'}, dashboard='admin')
         self.add(self.login('desk', issued['password']), pk.Authenticator())
 
     def test_invites_are_emailed_when_mail_and_an_address_exist(self):

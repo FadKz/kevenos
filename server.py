@@ -18,6 +18,7 @@ import public_origin
 import auth_store
 import passkeys
 import account_links
+import admin_setup
 import event_mail
 import event_workspace
 import agent_api
@@ -2139,6 +2140,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if account_links.handle_post(sys.modules[__name__], self, path, b):
                 return
+            if admin_setup.handle_post(sys.modules[__name__], self, path, b):
+                return
             if path == "/api/site-login":
                 if throttled(ip_addr):
                     return self.send(429, {"error": "Too many tries. Wait a minute."})
@@ -2447,6 +2450,11 @@ def main():
     event_access.seed_guest(sys.modules[__name__])
     event_access.seed_demo_roles(sys.modules[__name__])
     startup_trace('demo-access')
+    try:
+        admin_setup.startup(sys.modules[__name__])
+    except Exception as error:  # Setup must never stop the event from starting.
+        print('KevenOS admin setup failed: %s: %s' % (type(error).__name__, error), file=sys.stderr, flush=True)
+    startup_trace('admin-setup')
     event_assistant.recover(sys.modules[__name__])
     event_push.start(sys.modules[__name__])
     startup_trace('services')

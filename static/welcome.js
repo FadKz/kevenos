@@ -2,7 +2,7 @@
 // reaches server logs, and nothing is used until the person presses Continue.
 (() => {
   const $ = id => document.getElementById(id);
-  const match = /^#(invite|email)=([A-Za-z0-9_-]{43})(?:\.(\d{6}))?$/.exec(location.hash);
+  const match = /^#(invite|email|setup)=([A-Za-z0-9_-]{43})(?:\.(\d{6}))?$/.exec(location.hash);
   history.replaceState(null, '', '/welcome');
   const post = async (path, body) => {
     const response = await fetch(path, {method: 'POST', cache: 'no-store', credentials: 'same-origin',
@@ -32,6 +32,23 @@
     $('welcome-email').onsubmit = async event => {
       event.preventDefault(); $('welcome-error').textContent = '';
       try { await post('/api/access/email/verify', {flow: secret, code}); signedIn(); } catch (error) { failed(error); }
+    };
+    return;
+  }
+  if (kind === 'setup') {
+    post('/api/access/setup/peek', {token: secret}).then(setup => {
+      $('welcome-title').textContent = 'Set up Admin for ' + setup.label;
+      $('welcome-status').textContent = '';
+      $('welcome-code-field').hidden = !setup.code_required;
+      $('welcome-code').required = setup.code_required;
+      $('welcome-setup').hidden = false;
+    }).catch(error => { $('welcome-status').textContent = ''; failed(error); });
+    $('welcome-setup').onsubmit = async event => {
+      event.preventDefault(); $('welcome-error').textContent = ''; $('welcome-setup-continue').disabled = true;
+      const code = $('welcome-code').value.trim();
+      try { await post('/api/access/setup/start', {token: secret, ...(code ? {code} : {})}); signedIn(); }
+      catch (error) { failed(error); }
+      finally { $('welcome-setup-continue').disabled = false; }
     };
     return;
   }

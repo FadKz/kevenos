@@ -28,6 +28,13 @@
         <p>Press Continue to sign in. The link works once.</p>
         <button class="btn" type="submit">Continue</button>
       </form>
+      <form id="welcome-setup" hidden>
+        <p>Save a passkey on the next page to open Admin. The link works for 30 minutes.</p>
+        <label class="event-field" for="welcome-code" id="welcome-code-field" hidden>Code from the setup email
+          <input id="welcome-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7">
+        </label>
+        <button class="btn" id="welcome-setup-continue" type="submit">Continue</button>
+      </form>
       <p id="welcome-error" class="event-form-error" role="alert"></p>
       <noscript>Open this link in a browser with JavaScript enabled.</noscript>
     </section>

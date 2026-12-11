@@ -21,7 +21,9 @@ In **Admin > People and access**, open a person with a staff or judge role and p
   previous password and signs out their other sessions. If the chosen password is
   refused, the invite is used up and Admin sends a new one.
 - An Admin who already has a passkey can only be invited by email, so the inviting
-  Admin never holds a sign-in link for another Admin's account.
+  Admin never holds a sign-in link for another Admin's account. For the same reason, an
+  invite or email code pending for an account stops working when the account gains the
+  Admin role, and when its Admin saves a passkey.
 - Participants keep using their QR code and password. Guest access cannot be invited.
 
 ## Staff passwords

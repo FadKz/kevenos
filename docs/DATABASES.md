@@ -80,6 +80,25 @@ in every synthetic role on one process and reads the session on the other, reads
 the admin activity view, and publishes a content edit through one process and
 verifies it through the second.
 
+A second qualification does the same for sign-in:
+
+```bash
+KEVENOS_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres \
+KEVENOS_TEST_SCHEMA_PREFIX=kevenos_ci \
+python tools/qualify_auth.py
+```
+
+It starts two hosted processes on fresh schemas, with mail captured to a file
+instead of sent, and starts every step on one process and finishes it on the other:
+
+- Two simultaneous first starts issue exactly one Admin setup link.
+- The setup code, passkey registration and passkey sign-in each work once.
+- An emailed invite works once.
+- Wrong email codes on both processes count towards one limit of five.
+- Wrong passwords from one address are throttled across both processes.
+- A new `KEVENOS_ADMIN_RECOVERY` value issues exactly one recovery link, and a used
+  value issues none. The original passkey and accounts are still there afterwards.
+
 ## Backup and recovery
 
 - SQLite: back up the persistent `/data` volume while writes are quiesced.

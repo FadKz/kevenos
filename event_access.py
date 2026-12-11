@@ -101,6 +101,9 @@ def lookup(s, password):
     return hmac.new(s.CFG['secret'].encode(), ('access-password:'+password).encode(), hashlib.sha256).hexdigest()
 
 
+TIMING_SALT = '00' * 16
+
+
 def password_hash(password, salt=None):
     salt = salt or secrets.token_hex(16)
     digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1, dklen=32)
@@ -434,12 +437,27 @@ def access_cookie(s, value, ttl):
     return 'pp_access='+value+'; Path=/; Max-Age='+str(ttl)+'; HttpOnly; SameSite=Lax'+('; Secure' if s.hosted() else '')
 
 
+CLIENT_IP_HEADERS=('X-Forwarded-For','X-Real-IP')
+
+
+def client_ip_header():
+    """KEVENOS_CLIENT_IP_HEADER: the header the reverse proxy in front sets to the visitor's
+    address (X-Forwarded-For or X-Real-IP), or '' to use the connection's own address."""
+    wanted=os.environ.get('KEVENOS_CLIENT_IP_HEADER','').strip().lower()
+    return next((name for name in CLIENT_IP_HEADERS if name.lower()==wanted),'')
+
+
 def client_location(s,h):
     ip=h.client_address[0]
     geo={'country':'','region':'','city':''}
     try:
         peer=ipaddress.ip_address(ip)
-        trusted=os.environ.get('KEVENOS_TRUST_CF_HEADERS')=='1' and (peer.is_private or peer.is_loopback) and h.headers.get('CF-Ray')
+        behind_proxy=peer.is_private or peer.is_loopback
+        trusted=os.environ.get('KEVENOS_TRUST_CF_HEADERS')=='1' and behind_proxy and h.headers.get('CF-Ray')
+        forwarded=client_ip_header()
+        if forwarded and behind_proxy and not trusted and h.headers.get(forwarded):
+            # The proxy in front appends the address it saw, so the last entry is the one to trust.
+            ip=str(ipaddress.ip_address(','.join(h.headers.get_all(forwarded) or []).split(',')[-1].strip()))
         if trusted:
             ip=str(ipaddress.ip_address(h.headers.get('CF-Connecting-IP','')))
             country=h.headers.get('CF-IPCountry','').upper()
@@ -712,7 +730,10 @@ def handle_post(s,h,path,b):
         with s.LOCK,auth_db(s):
             c=auth_db(s).execute('SELECT * FROM access_credentials WHERE lookup=? AND active=1',(lookup(s,pw),)).fetchone()
             role=cid=label=None; station=0
-            matched = c and bool(event_roles.grants(s,c['account_id'])) and (requested is None or c['role']==requested or c['role']=='admin') and s.match_secret(password_hash(pw,c['password_hash'].split(':',1)[0]),c['password_hash'])
+            # The same scrypt work whether or not the password belongs to an account,
+            # so response time does not reveal that a password is in use.
+            candidate=password_hash(pw,c['password_hash'].split(':',1)[0] if c else TIMING_SALT)
+            matched = c and bool(event_roles.grants(s,c['account_id'])) and (requested is None or c['role']==requested or c['role']=='admin') and s.match_secret(candidate,c['password_hash'])
             if matched and s.oidc.staff_blocked(s, c):
                 pass
             elif matched:

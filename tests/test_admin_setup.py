@@ -123,8 +123,12 @@ class AdminSetup(base.unittest.TestCase):
         self.complete_setup()
         aid = self.account()['id']
         S.AUTH_DB.execute("DELETE FROM account_grants WHERE account_id=? AND role='admin'", (aid,)); S.AUTH_DB.commit()
+        import auth_store
+        with S.AUTH_DB:
+            auth_store.issue_challenge(S, S.AUTH_DB, 'invite', {}, 3600, subject=aid)
         issued, _ = self.start(KEVENOS_ADMIN_RECOVERY='synthetic-recovery-value-2')
         self.assertEqual((issued['account_id'], issued['changed']), (aid, 'admin-restored'))
+        self.assertIsNone(auth_store.challenge_expiry(S.AUTH_DB, 'invite', aid), 'restoring Admin ends older invites')
         S.AUTH_DB.execute('UPDATE person_accounts SET active=0 WHERE id=?', (aid,)); S.AUTH_DB.commit()
         issued, _ = self.start(KEVENOS_ADMIN_RECOVERY='synthetic-recovery-value-3')
         self.assertEqual(issued['changed'], 'created')
@@ -171,6 +175,31 @@ class AdminSetup(base.unittest.TestCase):
         issued, _ = self.start(KEVENOS_ADMIN_RECOVERY='synthetic-recovery-value-6')
         self.assertEqual(issued['changed'], 'credential-restored')
         self.anonymous('/api/access/setup/start', {'token': issued['token']})
+
+    def test_an_admin_passkey_added_any_way_completes_setup_on_a_named_install(self):
+        issued, cookie = pk.Passkeys.person(self, [{'role': 'admin'}])
+        with patch.dict(os.environ, EMAIL):
+            self.add(cookie, pk.Authenticator())
+        self.assertTrue(admin_setup.setup_complete(S))
+
+    def test_an_admin_passkey_on_an_unnamed_install_does_not_retire_the_owner_password(self):
+        _, cookie = pk.Passkeys.person(self, [{'role': 'admin'}])
+        with patch.dict(os.environ, {'KEVENOS_ADMIN_EMAIL': ''}):
+            self.add(cookie, pk.Authenticator())
+        self.assertFalse(admin_setup.setup_complete(S))
+
+    def test_a_failed_setup_email_withdraws_the_link_and_never_logs_the_code(self):
+        self.mail = True
+        p = patch.object(admin_setup.event_mail, 'send_system', lambda *a: 'failed')
+        p.start(); self.addCleanup(p.stop)
+        issued, log = self.start()
+        self.assertNotIn(issued['code'], log)
+        self.assertIn('withdrawn', log)
+        self.anonymous('/api/access/setup/peek', {'token': issued['token']}, status=403)
+        # The next start issues a fresh link rather than reusing the withdrawn one.
+        again, _ = self.start()
+        self.assertNotEqual(again.get('token'), issued['token'])
+        self.assertFalse(again.get('reused'))
 
     def test_demo_and_unnamed_installs_keep_the_owner_password(self):
         self.complete_setup()

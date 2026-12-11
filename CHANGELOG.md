@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- CI now also runs `tools/qualify_auth.py`. It starts two processes on one PostgreSQL
+  database and checks, from one process to the other, the first-Admin setup link,
+  passkeys, invites, email codes, shared sign-in limits and recovery re-arm. A unit test
+  now fails when a server module is missing from the container images' file lists.
+  `docs/SELF-HOSTING.md` gains a sign-in setup order, and `docs/VERCEL-DEMO.md` says
+  which sign-in methods the demo leaves off.
+- Sign-in hardening after a review of the whole sign-in system:
+  - With the Admin passkey requirement on, the `KEVENOS_PASSWORD` owner sign-in opens
+    Admin only until some Admin has a passkey.
+  - On a named install, setup is complete as soon as any Admin saves a passkey.
+  - Pending invites and email codes stop working when an account becomes Admin or its
+    Admin saves a passkey.
+  - Removing a passkey or unlinking single sign-on on Home signs out the account's other
+    sessions.
+  - Linking two accounts no longer moves single sign-on links onto an account that holds
+    Admin or has a passkey.
+  - A setup code is never written to the log; if the setup email fails, the link is
+    withdrawn.
+  - Password sign-in does the same hashing work whether or not the password exists.
+  - Concurrent passkey removals cannot leave an Admin with none.
+  - New `KEVENOS_CLIENT_IP_HEADER` makes sign-in limits count the visitor behind a reverse
+    proxy. The event Compose file and the Vercel demo set it to `X-Forwarded-For`.
+
 - Optional single sign-on with Google, Microsoft Entra ID (one tenant) and Authentik
   (OpenID Connect, code flow with PKCE). There is no self-registration: a provider account
   signs in only once it is linked, from Home or on a first sign-in through an email

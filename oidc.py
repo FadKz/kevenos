@@ -556,5 +556,7 @@ def unlink(s, h, body):
         removed = db.execute("DELETE FROM account_identities WHERE id=? AND account_id=? AND kind='oidc'", (body['id'], parent['account_id']))
         if removed.rowcount != 1:
             h.send(404, {'error': 'That linked sign-in was not found.'}); return
+        # A session started through the removed link must not outlive it.
+        s.event_access.event_roles.revoke_other_sessions(db, parent['account_id'], parent['digest'])
         s.audit('account', 'oidc-unlinked', json.dumps({'account_id': parent['account_id'], 'by': 'self'}))
     h.send(200, {'ok': True})
